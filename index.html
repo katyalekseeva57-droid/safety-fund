@@ -209,14 +209,17 @@ const currencyOptions='<option value="RUB">Российский рубль (RUB)
 function updateAddControls(){
  const id=document.querySelector('input[name=layer]:checked')?.value;
  const wrap=document.getElementById('addaccountwrap'),sel=document.getElementById('addaccountselect'),curWrap=document.getElementById('addcurrencywrap'),cur=document.getElementById('addcurrency');
- if(id==='instant'||id==='strategic'||id==='quick'){
+ if(id==='instant'||id==='strategic'){
   const layer=data.layers.find(x=>x.id===id);wrap.hidden=false;curWrap.hidden=true;
-  const accounts=id==='quick'?(layer.rubAccounts||[]):(layer.accounts||[]);
+  const accounts=layer.accounts||[];
   sel.innerHTML=accounts.map((a,i)=>`<option value="${i}">${esc(a.name)}${id==='strategic'?' · '+esc(a.currency):''}</option>`).join('');
+ }else if(id==='quick'){
+  const layer=data.layers.find(x=>x.id==='quick');wrap.hidden=false;curWrap.hidden=true;
+  const rubAccounts=layer.rubAccounts||[];
+  sel.innerHTML='<option value="EUR">Евро (€)</option><option value="USD">Доллары ($)</option>'+rubAccounts.map((a,i)=>`<option value="RUB:${i}">${esc(a.name)} · ₽</option>`).join('');
  }else{
   wrap.hidden=true;curWrap.hidden=false;
-  if(id==='quick')cur.innerHTML='<option value="EUR">Евро (€)</option><option value="USD">Доллары ($)</option>';
-  else cur.innerHTML='<option value="RUB">Рубли (₽)</option>';
+  cur.innerHTML='<option value="RUB">Рубли (₽)</option>';
  }
 }
 document.querySelectorAll('input[name=layer]').forEach(r=>r.onchange=updateAddControls);
@@ -261,15 +264,17 @@ document.getElementById('addbtn').onclick=()=>{
  let id=document.querySelector('input[name=layer]:checked')?.value,l=data.layers.find(x=>x.id===id),v=+document.getElementById('addamount').value,cur=document.getElementById('addcurrency').value;
  if(!l||!(v>0)){toast('Введи сумму больше нуля');return}
  let accountName=l.name, currency=cur, currentBalance=0, applyChange=null;
- if(id==='instant'||id==='strategic'||id==='quick'){
-  let index=+document.getElementById('addaccountselect').value,a=id==='quick'?l.rubAccounts[index]:l.accounts[index];
+ if(id==='instant'||id==='strategic'){
+  let index=+document.getElementById('addaccountselect').value,a=l.accounts[index];
   if(!a){toast('Сначала добавь счёт в настройках');return}
   accountName=a.name;currency=id==='strategic'?a.currency:'RUB';
   currentBalance=+a.balance||0;
   applyChange=()=>{a.balance=currentBalance+(operationMode==='deposit'?v:-v)};
  }else if(id==='quick'){
-  if(cur==='EUR'){currentBalance=+l.eur||0;applyChange=()=>{l.eur=currentBalance+(operationMode==='deposit'?v:-v)}}
-  else{currentBalance=+l.usd||0;applyChange=()=>{l.usd=currentBalance+(operationMode==='deposit'?v:-v)}}
+  const target=document.getElementById('addaccountselect').value;
+  if(target==='EUR'){accountName='Евро';currency='EUR';currentBalance=+l.eur||0;applyChange=()=>{l.eur=currentBalance+(operationMode==='deposit'?v:-v)}}
+  else if(target==='USD'){accountName='Доллары';currency='USD';currentBalance=+l.usd||0;applyChange=()=>{l.usd=currentBalance+(operationMode==='deposit'?v:-v)}}
+  else if(target.startsWith('RUB:')){const a=l.rubAccounts[+target.split(':')[1]];if(!a){toast('Сначала добавь счёт в настройках');return}accountName=a.name;currency='RUB';currentBalance=+a.balance||0;applyChange=()=>{a.balance=currentBalance+(operationMode==='deposit'?v:-v)}}
  }
  if(operationMode==='withdraw'&&v>currentBalance+1e-9){toast('Сумма снятия больше остатка на счёте');return}
  applyChange();
