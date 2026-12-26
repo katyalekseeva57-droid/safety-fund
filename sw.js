@@ -1,4 +1,4 @@
-const CACHE_NAME = "safety-fund-shell-v1";
+const CACHE_NAME = "safety-fund-shell-v2";
 const APP_SHELL = [
   "./",
   "./index.html",
@@ -24,7 +24,7 @@ self.addEventListener("fetch", event => {
   const url = new URL(request.url);
 
   // Never cache currency requests: they should be refreshed from the Central Bank.
-  if (url.hostname === "www.cbr.ru") return;
+  if (url.hostname === "www.cbr.ru" || url.hostname === "www.cbr-xml-daily.ru") return;
 
   if (request.method !== "GET" || url.origin !== self.location.origin) return;
 
