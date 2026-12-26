@@ -116,6 +116,494 @@ if(strategicLayer&&!Array.isArray(strategicLayer.accounts)){
  strategicLayer.accounts=[{name:'Иностранный счёт',currency:strategicLayer.currency||'KZT',balance:+strategicLayer.foreignAmount||0,rate:+strategicLayer.foreignRate||0}];
 }
 if(strategicLayer&&Array.isArray(strategicLayer.accounts))strategicLayer.accounts.forEach(a=>{a.currency=a.currency||'RUB';a.balance=+a.balance||0;a.name=a.name||'Накопительный счёт';a.rate=+a.rate||0});
+// Normalize quick-layer currencies while preserving the original EUR/USD balances.
+const quickLayer=data.layers.find(x=>x.id==='quick');
+if(quickLayer){
+ if(!Array.isArray(quickLayer.currencies)){
+  quickLayer.currencies=[
+   {code:'EUR',name:'Евро',symbol:'€',balance:+quickLayer.eur||0},
+   {code:'USD',name:'Доллары США',symbol:'
+const fmt=n=>new Intl.NumberFormat('ru-RU',{maximumFractionDigits:2}).format(Number(n)||0);
+const money=n=>fmt(n)+' ₽';const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function save(){
+ const quick=data.layers.find(x=>x.id==='quick');
+ if(quick&&Array.isArray(quick.currencies)){
+  quick.eur=quick.currencies.find(c=>c.code==='EUR')?.balance||0;
+  quick.usd=quick.currencies.find(c=>c.code==='USD')?.balance||0;
+ }
+ localStorage.setItem('safetyFundData',JSON.stringify(data));render()
+}
+async function loadCbrRates(){
+ const controller=new AbortController();
+ const timeout=setTimeout(()=>controller.abort(),15000);
+ try{
+  let rates={},date='',source='';
+  // Primary: JSON mirror of the Bank of Russia daily fixing (CORS-enabled).
+  try{
+   const response=await fetch('https://www.cbr-xml-daily.ru/daily_json.js',{cache:'no-store',signal:controller.signal});
+   if(!response.ok)throw new Error('JSON mirror HTTP '+response.status);
+   const payload=await response.json();
+   if(!payload.Valute||typeof payload.Valute!=='object')throw new Error('Unexpected JSON rates format');
+   Object.entries(payload.Valute).forEach(([code,item])=>{
+    const value=Number(item?.Value),nominal=Number(item?.Nominal||1);
+    if(value>0&&nominal>0)rates[code]=value/nominal;
+   });
+   date=payload.Date||'';source='mirror';
+  }catch(mirrorError){
+   // Fallback: the original official XML endpoint, if it is reachable.
+   const response=await fetch('https://www.cbr.ru/scripts/XML_daily.asp',{cache:'no-store',signal:controller.signal});
+   if(!response.ok)throw new Error('Both rate sources unavailable');
+   const xml= new DOMParser().parseFromString(await response.text(),'text/xml');
+   if(xml.querySelector('parsererror'))throw new Error('Invalid CBR XML');
+   xml.querySelectorAll('Valute').forEach(node=>{
+    const code=node.querySelector('CharCode')?.textContent?.trim();
+    const value=Number((node.querySelector('Value')?.textContent||'').replace(',','.'));
+    const nominal=Number((node.querySelector('Nominal')?.textContent||'1').replace(',','.'));
+    if(code&&value>0&&nominal>0)rates[code]=value/nominal;
+   });
+   date=xml.documentElement.getAttribute('Date')||'';source='official';
+  }
+  clearTimeout(timeout);
+  if(!rates.EUR||!rates.USD)throw new Error('EUR/USD missing in rates response');
+  const strategic=data.layers.find(x=>x.id==='strategic');
+  if(strategic&&data.strategicRateMode!=='manual'){
+   strategic.accounts.forEach(a=>a.rate=a.currency==='RUB'?1:(rates[a.currency]||a.rate||0));
+   strategic.foreignRate=strategic.accounts[0]?.rate||0;
+  }
+  data.cbrRates=rates;
+  data.eurRate=rates.EUR;data.usdRate=rates.USD;
+  data.cbrDate=date;data.cbrRatesLoaded=true;data.cbrSource=source;data.cbrError='';
+  localStorage.setItem('safetyFundData',JSON.stringify(data));render();
+ }catch(error){
+  clearTimeout(timeout);
+  data.cbrError='Не удалось обновить курсы ЦБ РФ. Используются последние сохранённые значения.';
+  render();
+ }
+}
+function balance(l){if(l.id==='instant')return l.accounts.reduce((a,x)=>a+(+x.balance||0),0);if(l.id==='quick')return (l.currencies||[]).reduce((sum,c)=>sum+(+c.balance||0)*(+(data.cbrRates?.[c.code]||(c.code==='EUR'?data.eurRate:c.code==='USD'?data.usdRate:0))||0),0);if(l.id==='strategic')return (l.accounts||[]).reduce((sum,a)=>{const rate=a.currency==='RUB'?1:(data.strategicRateMode==='manual'?(+a.rate||0):(+data.cbrRates?.[a.currency]||+a.rate||0));return sum+(+a.balance||0)*rate},0);return 0}
+function pct(l){return l.goal>0?Math.min(100,balance(l)/l.goal*100):0}
+function render(){
+let total=data.layers.reduce((a,l)=>a+balance(l),0),goal=data.layers.reduce((a,l)=>a+(+l.goal||0),0);
+document.getElementById('total').textContent=money(total);
+document.getElementById('totalleft').textContent='До общей цели: '+money(Math.max(0,goal-total));
+document.getElementById('totalgoal').textContent='Цель: '+money(goal);
+document.getElementById('totalbar').style.width=(goal?Math.min(100,total/goal*100):0)+'%';
+let symbols={
+instant:'<svg viewBox="0 0 48 48" width="30" height="30" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="13" width="34" height="27" rx="5"/><path d="M12 13V9.5A3.5 3.5 0 0 1 15.5 6H35v7"/><path d="M31 23h10v9H31a4.5 4.5 0 0 1 0-9Z"/><circle cx="33" cy="27.5" r="1"/></svg>',
+quick:'<svg viewBox="0 0 48 48" width="30" height="30" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="24" cy="24" r="19"/><path d="M5 24h38M24 5c6 5.2 9 11.5 9 19s-3 13.8-9 19c-6-5.2-9-11.5-9-19s3-13.8 9-19Z"/><path d="M10 13h28M10 35h28"/></svg>',
+strategic:'<svg viewBox="0 0 48 48" width="30" height="30" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m5 19 19-12 19 12H5Z"/><path d="M9 22h30M11 22v18m9-18v18m8-18v18m9-18v18M6 42h36"/></svg>'
+};
+document.getElementById('layers').innerHTML=data.layers.map(l=>{
+ let extra='';
+ if(l.id==='instant'){
+  extra=`<div class="ratehead"><span>Накопительные счета</span><button class="chev" data-instant-toggle>${data.instantOpen?'⌃':'⌄'}</button></div>
+  ${data.instantOpen?`<div class="rates">${(l.accounts||[]).length?(l.accounts||[]).map(a=>`<div class="rate-line" style="align-items:center;gap:8px"><span>${esc(a.name)}</span><b>${fmt(a.balance)} ₽</b></div>`).join(''):'<div class="empty">Пока нет добавленных счетов</div>'}</div>`:''}`;
+ }else if(l.id==='quick'){
+  extra=`<div class="currencyrows"><div class="currency"><span>Евро</span><strong>€ ${fmt(l.eur)}</strong></div><div class="currency"><span>Доллары</span><strong>$ ${fmt(l.usd)}</strong></div></div>
+  <div class="ratehead"><span>Курс пересчёта</span><div class="ratecontrols"><div class="seg"><button data-mode="auto" class="${data.rateMode==='auto'?'active':''}">Авто</button><button data-mode="manual" class="${data.rateMode==='manual'?'active':''}">Вручную</button></div><button class="chev" id="toggleRates">${data.ratesOpen?'⌃':'⌄'}</button></div></div>
+  ${data.ratesOpen?`<div class="rates">${data.rateMode==='manual'?`<div class="rate-line"><label for="inlineEur">EUR/RUB</label><input class="manualrate" id="inlineEur" type="number" min="0" step="0.0001" inputmode="decimal" placeholder="Курс EUR" value="${data.eurRate||''}"></div><div class="rate-line"><label for="inlineUsd">USD/RUB</label><input class="manualrate" id="inlineUsd" type="number" min="0" step="0.0001" inputmode="decimal" placeholder="Курс USD" value="${data.usdRate||''}"></div><div class="rate-note">Введи курс — рублёвый эквивалент пересчитается автоматически.</div>`:`<div class="rate-line"><span>EUR/RUB</span><span>${data.eurRate?fmt(data.eurRate)+' ₽':'Курс не задан'}</span></div><div class="rate-line"><span>USD/RUB</span><span>${data.usdRate?fmt(data.usdRate)+' ₽':'Курс не задан'}</span></div><div class="rate-note">${data.cbrDate?`Автоматические курсы ЦБ РФ на ${esc(data.cbrDate)}. Данные через зеркало официальной публикации.`:(data.cbrError?`Не удалось обновить курсы ЦБ РФ. Используются последние сохранённые значения.`:`Загружаем официальные курсы ЦБ РФ…`)}</div>`}</div>`:''}`;
+ }else if(l.id==='strategic'){
+  extra=`<div class="ratehead"><span>Счета стратегического слоя</span><button class="chev" data-strategic-toggle>${data.strategicOpen?'⌃':'⌄'}</button></div>
+  ${data.strategicOpen?`<div class="rates"><div class="ratehead" style="margin-top:0"><span>Курс пересчёта</span><div class="seg"><button data-strategic-mode="auto" class="${data.strategicRateMode!=='manual'?'active':''}">Авто</button><button data-strategic-mode="manual" class="${data.strategicRateMode==='manual'?'active':''}">Вручную</button></div></div>${(l.accounts||[]).map((a,i)=>`<div class="rate-line" style="align-items:center;gap:8px"><span>${esc(a.name)} · ${esc(a.currency)}</span><b>${fmt(a.balance)} ${esc(a.currency)}</b></div>${a.currency!=='RUB'&&data.strategicRateMode==='manual'?`<div class="rate-line"><label>Курс ${esc(a.currency)}/RUB</label><input class="manualrate" type="number" min="0" step="0.0001" inputmode="decimal" data-strategic-rate="${i}" value="${a.rate||''}" placeholder="₽ за 1 ${esc(a.currency)}"></div>`:''}`).join('')}<div class="rate-note">${data.strategicRateMode==='manual'?'Введи стоимость одной единицы каждой иностранной валюты в рублях. Рублёвые счета пересчитывать не нужно.':(data.cbrDate?'Курсы ЦБ РФ на '+esc(data.cbrDate)+'. ':'Автоматический курс пока недоступен. ' )+'Рублёвый эквивалент считается по доступному курсу.'}</div></div>`:''}`;
+ }
+ return `<article class="layer ${l.id}"><div class="layerhead"><div class="ico">${symbols[l.id]}</div><div class="layerinfo"><div class="layername">${esc(l.name)}</div><div class="desc">${esc(l.desc)}</div></div><div class="pct">${Math.round(pct(l))}%</div></div><div class="amount">${money(balance(l))}</div><div class="bar"><div class="fill" style="width:${pct(l)}%;background:${l.color==='blue'?'var(--blue)':l.color==='sand'?'var(--sand)':'var(--green)'}"></div></div><div class="goalrow"><span>До цели: ${money(Math.max(0,l.goal-balance(l)))}</span><span>Цель: ${money(l.goal)}</span></div>${extra}</article>`;
+}).join('');
+document.getElementById('addchoices').innerHTML=data.layers.map((l,i)=>`<label class="choice"><input type="radio" name="layer" value="${l.id}" ${i===0?'checked':''}><span class="ico ${l.id}">${symbols[l.id]}</span><span><b>${esc(l.name)}</b><div class="hint">${esc(l.desc)}</div></span></label>`).join('');
+const currencyOptions='<option value="RUB">Российский рубль (RUB)</option><option value="KZT">Казахстанский тенге (KZT)</option><option value="TJS">Таджикский сомони (TJS)</option><option value="USD">Доллар США (USD)</option><option value="EUR">Евро (EUR)</option><option value="CNY">Китайский юань (CNY)</option><option value="GEL">Грузинский лари (GEL)</option><option value="BYN">Белорусский рубль (BYN)</option>';
+function updateAddControls(){
+ const id=document.querySelector('input[name=layer]:checked')?.value;
+ const wrap=document.getElementById('addaccountwrap'),sel=document.getElementById('addaccountselect'),curWrap=document.getElementById('addcurrencywrap'),cur=document.getElementById('addcurrency');
+ if(id==='instant'||id==='strategic'){
+  const layer=data.layers.find(x=>x.id===id);wrap.hidden=false;curWrap.hidden=true;
+  sel.innerHTML=(layer.accounts||[]).map((a,i)=>`<option value="${i}">${esc(a.name)}${id==='strategic'?' · '+esc(a.currency):''}</option>`).join('');
+ }else{
+  wrap.hidden=true;curWrap.hidden=false;
+  if(id==='quick')cur.innerHTML='<option value="EUR">Евро (€)</option><option value="USD">Доллары ($)</option>';
+  else cur.innerHTML='<option value="RUB">Рубли (₽)</option>';
+ }
+}
+document.querySelectorAll('input[name=layer]').forEach(r=>r.onchange=updateAddControls);
+updateAddControls();
+document.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>show(b.dataset.go));
+document.querySelectorAll('[data-mode]').forEach(b=>b.onclick=()=>{data.rateMode=b.dataset.mode;save()});
+let t=document.getElementById('toggleRates');if(t)t.onclick=()=>{data.ratesOpen=!data.ratesOpen;save()};
+document.querySelectorAll('[data-instant-toggle]').forEach(b=>b.onclick=()=>{data.instantOpen=!data.instantOpen;save()});
+document.querySelectorAll('[data-strategic-toggle]').forEach(b=>b.onclick=()=>{data.strategicOpen=!data.strategicOpen;save()});
+document.querySelectorAll('[data-strategic-mode]').forEach(b=>b.onclick=()=>{data.strategicRateMode=b.dataset.strategicMode;save()});
+document.querySelectorAll('[data-strategic-rate]').forEach(input=>input.onchange=()=>{let a=data.layers.find(x=>x.id==='strategic').accounts[+input.dataset.strategicRate];a.rate=Math.max(0,+input.value||0);save()});
+['inlineEur','inlineUsd'].forEach(id=>{let input=document.getElementById(id);if(input)input.onchange=()=>{data[id==='inlineEur'?'eurRate':'usdRate']=Math.max(0,+input.value||0);save()}});
+}
+function historyForm(){
+ const box=document.getElementById('historylist');
+ if(!data.history.length){box.innerHTML='<div class="empty">Пока нет пополнений. Все новые операции будут появляться здесь.</div>';return}
+ box.innerHTML=[...data.history].reverse().map(item=>{
+  const date=new Date(item.date);
+  const dateText=isNaN(date.getTime())?'Дата не указана':date.toLocaleString('ru-RU',{day:'2-digit',month:'long',year:'numeric',hour:'2-digit',minute:'2-digit'});
+  const isWithdrawal=item.type==='withdraw';
+  return `<div style="padding:12px 0;border-bottom:1px solid var(--line)"><div style="display:flex;justify-content:space-between;gap:12px;align-items:flex-start"><div style="min-width:0"><b>${esc(item.account||item.layerName||'Счёт')}</b><div class="hint">${isWithdrawal?'Снятие':'Пополнение'} · ${esc(item.layerName||'')} · ${dateText}</div>${item.comment?`<div class="hint">${esc(item.comment)}</div>`:''}</div><b style="white-space:nowrap;color:${isWithdrawal?'#a65b50':'#267348'}">${isWithdrawal?'−':'+'}${fmt(item.amount)} ${esc(item.currency||'RUB')}</b></div></div>`;
+ }).join('');
+}
+function show(id){if(id==='history')historyForm();document.querySelectorAll('.screen').forEach(s=>s.classList.toggle('active',s.id===id));document.querySelectorAll('.nav button').forEach(b=>b.classList.toggle('active',b.dataset.go===id));if(id==='goals')goalsForm();if(id==='accounts')accountsForm();if(id==='ratesettings'){eurRate.value=data.eurRate||'';usdRate.value=data.usdRate||''}if(id==='strategicsettings')strategicAccountsForm();window.scrollTo(0,0)}
+function toast(s){let t=document.getElementById('toast');t.textContent=s;t.classList.add('show');setTimeout(()=>t.classList.remove('show'),1800)}
+let operationMode='deposit';
+function setOperationMode(mode){
+ operationMode=mode;
+ document.getElementById('depositmode').classList.toggle('active',mode==='deposit');
+ document.getElementById('withdrawmode').classList.toggle('active',mode==='withdraw');
+ document.getElementById('addbtn').textContent=mode==='deposit'?'Добавить пополнение':'Записать снятие';
+ document.getElementById('addaccountlabel').textContent=mode==='deposit'?'Счёт пополнения':'Счёт снятия';
+ document.getElementById('addamountlabel').textContent=mode==='deposit'?'Сумма пополнения':'Сумма снятия';
+ document.getElementById('operationhint').textContent=mode==='deposit'
+  ?'Пополнение изменит учётный баланс в приложении. Деньги фактически никуда не переводятся.'
+  :'Снятие уменьшит остаток выбранного счёта и будет записано в историю операций.';
+}
+document.getElementById('depositmode').onclick=()=>setOperationMode('deposit');
+document.getElementById('withdrawmode').onclick=()=>setOperationMode('withdraw');
+document.getElementById('addbtn').onclick=()=>{
+ let id=document.querySelector('input[name=layer]:checked')?.value,l=data.layers.find(x=>x.id===id),v=+document.getElementById('addamount').value,cur=document.getElementById('addcurrency').value;
+ if(!l||!(v>0)){toast('Введи сумму больше нуля');return}
+ let accountName=l.name, currency=cur, currentBalance=0, applyChange=null;
+ if(id==='instant'||id==='strategic'){
+  let index=+document.getElementById('addaccountselect').value,a=l.accounts[index];
+  if(!a){toast('Сначала добавь счёт в настройках');return}
+  accountName=a.name;currency=id==='strategic'?a.currency:'RUB';
+  currentBalance=+a.balance||0;
+  applyChange=()=>{a.balance=currentBalance+(operationMode==='deposit'?v:-v)};
+ }else if(id==='quick'){
+  const quickCurrency=(l.currencies||[]).find(c=>c.code===cur);
+  if(!quickCurrency){toast('Эта валюта пока недоступна');return}
+  currentBalance=+quickCurrency.balance||0;
+  applyChange=()=>{quickCurrency.balance=currentBalance+(operationMode==='deposit'?v:-v)}
+ }
+ if(operationMode==='withdraw'&&v>currentBalance+1e-9){toast('Сумма снятия больше остатка на счёте');return}
+ applyChange();
+ data.history.push({date:new Date().toISOString(),type:operationMode,layerId:id,layerName:l.name,account:accountName,currency,amount:v,comment:document.getElementById('addcomment').value.trim()});
+ document.getElementById('addamount').value='';document.getElementById('addcomment').value='';save();show('home');toast(operationMode==='deposit'?'Баланс пополнен':'Снятие записано')
+};
+function goalsForm(){goalsform.innerHTML=data.layers.map(l=>`<label class="fieldlabel">Название слоя</label><input class="input" id="name_${l.id}" value="${esc(l.name)}"><label class="fieldlabel">Цель, ₽</label><input class="input" type="number" min="0" id="goal_${l.id}" value="${l.goal}">`).join('')+`<button class="primary" id="savegoals">Сохранить</button>`;document.getElementById('savegoals').onclick=()=>{data.layers.forEach(l=>{l.name=document.getElementById('name_'+l.id).value.trim()||l.name;l.goal=Math.max(0,+document.getElementById('goal_'+l.id).value||0)});save();show('home');toast('Цели сохранены')}}
+function accountsForm(){let l=data.layers[0];accountsform.innerHTML=l.accounts.map((a,i)=>`<div class="account"><input class="input" aria-label="Название счёта" data-an="${i}" value="${esc(a.name)}"><input class="input" type="number" min="0" aria-label="Баланс" data-ab="${i}" value="${a.balance}" placeholder="Баланс"><button data-del="${i}">×</button></div>`).join('');accountsform.querySelectorAll('[data-an]').forEach(x=>x.onchange=()=>{l.accounts[+x.dataset.an].name=x.value;save()});accountsform.querySelectorAll('[data-ab]').forEach(x=>x.onchange=()=>{l.accounts[+x.dataset.ab].balance=Math.max(0,+x.value||0);save()});accountsform.querySelectorAll('[data-del]').forEach(x=>x.onclick=()=>{l.accounts.splice(+x.dataset.del,1);if(!l.accounts.length)l.accounts.push({name:'Накопительный счёт 1',balance:0});save();accountsForm()})}
+document.getElementById('addaccount').onclick=()=>{data.layers[0].accounts.push({name:'Новый счёт',balance:0});save();accountsForm()};
+function strategicAccountsForm(){let l=data.layers.find(x=>x.id==='strategic');const opts='<option value="RUB">Российский рубль (RUB)</option><option value="KZT">Казахстанский тенге (KZT)</option><option value="TJS">Таджикский сомони (TJS)</option><option value="USD">Доллар США (USD)</option><option value="EUR">Евро (EUR)</option><option value="CNY">Китайский юань (CNY)</option><option value="GEL">Грузинский лари (GEL)</option><option value="BYN">Белорусский рубль (BYN)</option>';
+ strategicaccountsform.innerHTML=l.accounts.map((a,i)=>`<div class="panel" style="padding:12px;margin:12px 0"><label class="fieldlabel">Название счёта</label><input class="input" data-sa-name="${i}" value="${esc(a.name)}"><label class="fieldlabel">Валюта</label><select class="input" data-sa-cur="${i}">${opts}</select><label class="fieldlabel">Текущий остаток</label><input class="input" type="number" min="0" step="0.01" data-sa-bal="${i}" value="${a.balance}"><button class="secondary" style="margin-top:8px" data-sa-del="${i}">Удалить счёт</button></div>`).join('');
+ strategicaccountsform.querySelectorAll('[data-sa-cur]').forEach(x=>x.value=l.accounts[+x.dataset.saCur].currency);
+ strategicaccountsform.querySelectorAll('[data-sa-name]').forEach(x=>x.onchange=()=>l.accounts[+x.dataset.saName].name=x.value);
+ strategicaccountsform.querySelectorAll('[data-sa-cur]').forEach(x=>x.onchange=()=>{l.accounts[+x.dataset.saCur].currency=x.value;l.accounts[+x.dataset.saCur].rate=x.value==='RUB'?1:(+data.cbrRates?.[x.value]||0)});
+ strategicaccountsform.querySelectorAll('[data-sa-bal]').forEach(x=>x.onchange=()=>l.accounts[+x.dataset.saBal].balance=Math.max(0,+x.value||0));
+ strategicaccountsform.querySelectorAll('[data-sa-del]').forEach(x=>x.onclick=()=>{l.accounts.splice(+x.dataset.saDel,1);strategicAccountsForm()});
+}
+document.getElementById('addstrategicaccount').onclick=()=>{data.layers.find(x=>x.id==='strategic').accounts.push({name:'Новый счёт',currency:'RUB',balance:0,rate:1});strategicAccountsForm()};
+document.getElementById('saverates').onclick=()=>{data.eurRate=Math.max(0,+eurRate.value||0);data.usdRate=Math.max(0,+usdRate.value||0);save();show('home');toast('Курсы сохранены')};
+document.getElementById('export').onclick=()=>{let blob=new Blob([JSON.stringify(data,null,2)],{type:'application/json'}),a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='safety-fund-backup.json';a.click();URL.revokeObjectURL(a.href)};
+document.getElementById('importbtn').onclick=()=>importfile.click();document.getElementById('importfile').onchange=e=>{let f=e.target.files[0];if(!f)return;let r=new FileReader();r.onload=()=>{try{let x=JSON.parse(r.result);if(!x.layers||!Array.isArray(x.layers))throw Error();data=x;save();toast('Копия восстановлена')}catch(err){toast('Не удалось прочитать копию')}};r.readAsText(f)};
+document.getElementById('saveStrategic').onclick=()=>{let l=data.layers.find(x=>x.id==='strategic');l.accounts.forEach(a=>{a.balance=Math.max(0,+a.balance||0);a.rate=a.currency==='RUB'?1:(+data.cbrRates?.[a.currency]||a.rate||0)});save();show('home');toast('Счета сохранены')};
+// Local PIN gate. The PIN hash is stored on this device; no PIN or balances are sent to the hosting service.
+const PIN_HASH_KEY='safetyFundPinHash', PIN_SALT_KEY='safetyFundPinSalt';
+let pinMode='unlock';
+function bytesToHex(bytes){return Array.from(bytes).map(b=>b.toString(16).padStart(2,'0')).join('')}
+async function hashPin(pin,saltHex){
+ const salt=new Uint8Array(saltHex.match(/.{2}/g).map(x=>parseInt(x,16)));
+ const key=await crypto.subtle.importKey('raw',new TextEncoder().encode(pin),'PBKDF2',false,['deriveBits']);
+ const bits=await crypto.subtle.deriveBits({name:'PBKDF2',salt,iterations:150000,hash:'SHA-256'},key,256);
+ return bytesToHex(new Uint8Array(bits));
+}
+function showPinGate(mode){
+ pinMode=mode;const veil=document.getElementById('pinveil');veil.classList.add('show');
+ document.getElementById('pinentry').value='';document.getElementById('pinerror').textContent='';
+ const hasPin=!!localStorage.getItem(PIN_HASH_KEY);
+ document.getElementById('pinheading').textContent=mode==='setup'?'Создай PIN-код':'Safety Fund';
+ document.getElementById('pinmessage').textContent=mode==='setup'?'Придумай код из 4–6 цифр для защиты приложения.':'Введи PIN-код, чтобы открыть приложение.';
+ document.getElementById('pinconfirm').textContent=mode==='setup'?'Создать PIN-код':'Открыть приложение';
+ document.getElementById('pinskip').hidden=!(mode==='setup'&&!hasPin);
+ setTimeout(()=>document.getElementById('pinentry').focus(),80);
+}
+function hidePinGate(){document.getElementById('pinveil').classList.remove('show')}
+async function submitPin(){
+ const pin=document.getElementById('pinentry').value;
+ if(!/^\d{4,6}$/.test(pin)){document.getElementById('pinerror').textContent='Нужно ввести 4–6 цифр.';return}
+ try{
+  if(pinMode==='setup'){
+   const salt=bytesToHex(crypto.getRandomValues(new Uint8Array(16)));
+   const hash=await hashPin(pin,salt);
+   localStorage.setItem(PIN_SALT_KEY,salt);localStorage.setItem(PIN_HASH_KEY,hash);
+   hidePinGate();toast('PIN-код создан');
+  }else{
+   const salt=localStorage.getItem(PIN_SALT_KEY),expected=localStorage.getItem(PIN_HASH_KEY);
+   const actual=await hashPin(pin,salt);
+   if(actual!==expected){document.getElementById('pinerror').textContent='Неверный PIN-код. Попробуй ещё раз.';document.getElementById('pinentry').value='';return}
+   hidePinGate();
+  }
+ }catch(e){document.getElementById('pinerror').textContent='Не удалось проверить PIN. Открой приложение через HTTPS и попробуй снова.'}
+}
+document.getElementById('pinconfirm').onclick=submitPin;
+document.getElementById('pinentry').addEventListener('keydown',e=>{if(e.key==='Enter')submitPin()});
+document.getElementById('pinskip').onclick=hidePinGate;
+document.getElementById('savepin').onclick=async()=>{
+ const a=document.getElementById('newpin').value,b=document.getElementById('confirmpin').value;
+ if(!/^\d{4,6}$/.test(a)){toast('PIN должен состоять из 4–6 цифр');return}
+ if(a!==b){toast('Коды не совпадают');return}
+ try{const salt=bytesToHex(crypto.getRandomValues(new Uint8Array(16)));localStorage.setItem(PIN_SALT_KEY,salt);localStorage.setItem(PIN_HASH_KEY,await hashPin(a,salt));document.getElementById('newpin').value='';document.getElementById('confirmpin').value='';show('settings');toast('PIN-код сохранён')}catch(e){toast('PIN доступен после размещения на HTTPS')}
+};
+document.getElementById('disablepin').onclick=()=>{localStorage.removeItem(PIN_HASH_KEY);localStorage.removeItem(PIN_SALT_KEY);show('settings');toast('PIN-код отключён')};
+document.getElementById('lockNow').onclick=()=>showPinGate('unlock');
+let autoLockTimer=null;
+document.addEventListener('visibilitychange',()=>{
+ if(document.visibilityState==='hidden'&&localStorage.getItem(PIN_HASH_KEY)){
+  autoLockTimer=setTimeout(()=>showPinGate('unlock'),30000);
+ }else if(document.visibilityState==='visible'&&autoLockTimer){clearTimeout(autoLockTimer);autoLockTimer=null}
+});
+
+render();
+if(localStorage.getItem(PIN_HASH_KEY))showPinGate('unlock');else showPinGate('setup');
+loadCbrRates();
+if('serviceWorker' in navigator){
+ window.addEventListener('load',()=>navigator.serviceWorker.register('./sw.js').catch(()=>{}));
+}
+document.addEventListener('visibilitychange',()=>{
+ if(document.visibilityState==='visible')loadCbrRates();
+});
+</script>
+</body></html>,balance:+quickLayer.usd||0}
+  ];
+ }else{
+  const existing=new Set(quickLayer.currencies.map(c=>c.code));
+  if(!existing.has('EUR'))quickLayer.currencies.unshift({code:'EUR',name:'Евро',symbol:'€',balance:+quickLayer.eur||0});
+  if(!existing.has('USD'))quickLayer.currencies.push({code:'USD',name:'Доллары США',symbol:'
+const fmt=n=>new Intl.NumberFormat('ru-RU',{maximumFractionDigits:2}).format(Number(n)||0);
+const money=n=>fmt(n)+' ₽';const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function save(){localStorage.setItem('safetyFundData',JSON.stringify(data));render()}
+async function loadCbrRates(){
+ const controller=new AbortController();
+ const timeout=setTimeout(()=>controller.abort(),15000);
+ try{
+  let rates={},date='',source='';
+  // Primary: JSON mirror of the Bank of Russia daily fixing (CORS-enabled).
+  try{
+   const response=await fetch('https://www.cbr-xml-daily.ru/daily_json.js',{cache:'no-store',signal:controller.signal});
+   if(!response.ok)throw new Error('JSON mirror HTTP '+response.status);
+   const payload=await response.json();
+   if(!payload.Valute||typeof payload.Valute!=='object')throw new Error('Unexpected JSON rates format');
+   Object.entries(payload.Valute).forEach(([code,item])=>{
+    const value=Number(item?.Value),nominal=Number(item?.Nominal||1);
+    if(value>0&&nominal>0)rates[code]=value/nominal;
+   });
+   date=payload.Date||'';source='mirror';
+  }catch(mirrorError){
+   // Fallback: the original official XML endpoint, if it is reachable.
+   const response=await fetch('https://www.cbr.ru/scripts/XML_daily.asp',{cache:'no-store',signal:controller.signal});
+   if(!response.ok)throw new Error('Both rate sources unavailable');
+   const xml= new DOMParser().parseFromString(await response.text(),'text/xml');
+   if(xml.querySelector('parsererror'))throw new Error('Invalid CBR XML');
+   xml.querySelectorAll('Valute').forEach(node=>{
+    const code=node.querySelector('CharCode')?.textContent?.trim();
+    const value=Number((node.querySelector('Value')?.textContent||'').replace(',','.'));
+    const nominal=Number((node.querySelector('Nominal')?.textContent||'1').replace(',','.'));
+    if(code&&value>0&&nominal>0)rates[code]=value/nominal;
+   });
+   date=xml.documentElement.getAttribute('Date')||'';source='official';
+  }
+  clearTimeout(timeout);
+  if(!rates.EUR||!rates.USD)throw new Error('EUR/USD missing in rates response');
+  const strategic=data.layers.find(x=>x.id==='strategic');
+  if(strategic&&data.strategicRateMode!=='manual'){
+   strategic.accounts.forEach(a=>a.rate=a.currency==='RUB'?1:(rates[a.currency]||a.rate||0));
+   strategic.foreignRate=strategic.accounts[0]?.rate||0;
+  }
+  data.cbrRates=rates;
+  data.eurRate=rates.EUR;data.usdRate=rates.USD;
+  data.cbrDate=date;data.cbrRatesLoaded=true;data.cbrSource=source;data.cbrError='';
+  localStorage.setItem('safetyFundData',JSON.stringify(data));render();
+ }catch(error){
+  clearTimeout(timeout);
+  data.cbrError='Не удалось обновить курсы ЦБ РФ. Используются последние сохранённые значения.';
+  render();
+ }
+}
+function balance(l){if(l.id==='instant')return l.accounts.reduce((a,x)=>a+(+x.balance||0),0);if(l.id==='quick')return (+l.eur||0)*(+data.eurRate||0)+(+l.usd||0)*(+data.usdRate||0);if(l.id==='strategic')return (l.accounts||[]).reduce((sum,a)=>{const rate=a.currency==='RUB'?1:(data.strategicRateMode==='manual'?(+a.rate||0):(+data.cbrRates?.[a.currency]||+a.rate||0));return sum+(+a.balance||0)*rate},0);return 0}
+function pct(l){return l.goal>0?Math.min(100,balance(l)/l.goal*100):0}
+function render(){
+let total=data.layers.reduce((a,l)=>a+balance(l),0),goal=data.layers.reduce((a,l)=>a+(+l.goal||0),0);
+document.getElementById('total').textContent=money(total);
+document.getElementById('totalleft').textContent='До общей цели: '+money(Math.max(0,goal-total));
+document.getElementById('totalgoal').textContent='Цель: '+money(goal);
+document.getElementById('totalbar').style.width=(goal?Math.min(100,total/goal*100):0)+'%';
+let symbols={
+instant:'<svg viewBox="0 0 48 48" width="30" height="30" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="13" width="34" height="27" rx="5"/><path d="M12 13V9.5A3.5 3.5 0 0 1 15.5 6H35v7"/><path d="M31 23h10v9H31a4.5 4.5 0 0 1 0-9Z"/><circle cx="33" cy="27.5" r="1"/></svg>',
+quick:'<svg viewBox="0 0 48 48" width="30" height="30" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="24" cy="24" r="19"/><path d="M5 24h38M24 5c6 5.2 9 11.5 9 19s-3 13.8-9 19c-6-5.2-9-11.5-9-19s3-13.8 9-19Z"/><path d="M10 13h28M10 35h28"/></svg>',
+strategic:'<svg viewBox="0 0 48 48" width="30" height="30" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m5 19 19-12 19 12H5Z"/><path d="M9 22h30M11 22v18m9-18v18m8-18v18m9-18v18M6 42h36"/></svg>'
+};
+document.getElementById('layers').innerHTML=data.layers.map(l=>{
+ let extra='';
+ if(l.id==='instant'){
+  extra=`<div class="ratehead"><span>Накопительные счета</span><button class="chev" data-instant-toggle>${data.instantOpen?'⌃':'⌄'}</button></div>
+  ${data.instantOpen?`<div class="rates">${(l.accounts||[]).length?(l.accounts||[]).map(a=>`<div class="rate-line" style="align-items:center;gap:8px"><span>${esc(a.name)}</span><b>${fmt(a.balance)} ₽</b></div>`).join(''):'<div class="empty">Пока нет добавленных счетов</div>'}</div>`:''}`;
+ }else if(l.id==='quick'){
+  extra=`<div class="currencyrows"><div class="currency"><span>Евро</span><strong>€ ${fmt(l.eur)}</strong></div><div class="currency"><span>Доллары</span><strong>$ ${fmt(l.usd)}</strong></div></div>
+  <div class="ratehead"><span>Курс пересчёта</span><div class="ratecontrols"><div class="seg"><button data-mode="auto" class="${data.rateMode==='auto'?'active':''}">Авто</button><button data-mode="manual" class="${data.rateMode==='manual'?'active':''}">Вручную</button></div><button class="chev" id="toggleRates">${data.ratesOpen?'⌃':'⌄'}</button></div></div>
+  ${data.ratesOpen?`<div class="rates">${data.rateMode==='manual'?`<div class="rate-line"><label for="inlineEur">EUR/RUB</label><input class="manualrate" id="inlineEur" type="number" min="0" step="0.0001" inputmode="decimal" placeholder="Курс EUR" value="${data.eurRate||''}"></div><div class="rate-line"><label for="inlineUsd">USD/RUB</label><input class="manualrate" id="inlineUsd" type="number" min="0" step="0.0001" inputmode="decimal" placeholder="Курс USD" value="${data.usdRate||''}"></div><div class="rate-note">Введи курс — рублёвый эквивалент пересчитается автоматически.</div>`:`<div class="rate-line"><span>EUR/RUB</span><span>${data.eurRate?fmt(data.eurRate)+' ₽':'Курс не задан'}</span></div><div class="rate-line"><span>USD/RUB</span><span>${data.usdRate?fmt(data.usdRate)+' ₽':'Курс не задан'}</span></div><div class="rate-note">${data.cbrDate?`Автоматические курсы ЦБ РФ на ${esc(data.cbrDate)}. Данные через зеркало официальной публикации.`:(data.cbrError?`Не удалось обновить курсы ЦБ РФ. Используются последние сохранённые значения.`:`Загружаем официальные курсы ЦБ РФ…`)}</div>`}</div>`:''}`;
+ }else if(l.id==='strategic'){
+  extra=`<div class="ratehead"><span>Счета стратегического слоя</span><button class="chev" data-strategic-toggle>${data.strategicOpen?'⌃':'⌄'}</button></div>
+  ${data.strategicOpen?`<div class="rates"><div class="ratehead" style="margin-top:0"><span>Курс пересчёта</span><div class="seg"><button data-strategic-mode="auto" class="${data.strategicRateMode!=='manual'?'active':''}">Авто</button><button data-strategic-mode="manual" class="${data.strategicRateMode==='manual'?'active':''}">Вручную</button></div></div>${(l.accounts||[]).map((a,i)=>`<div class="rate-line" style="align-items:center;gap:8px"><span>${esc(a.name)} · ${esc(a.currency)}</span><b>${fmt(a.balance)} ${esc(a.currency)}</b></div>${a.currency!=='RUB'&&data.strategicRateMode==='manual'?`<div class="rate-line"><label>Курс ${esc(a.currency)}/RUB</label><input class="manualrate" type="number" min="0" step="0.0001" inputmode="decimal" data-strategic-rate="${i}" value="${a.rate||''}" placeholder="₽ за 1 ${esc(a.currency)}"></div>`:''}`).join('')}<div class="rate-note">${data.strategicRateMode==='manual'?'Введи стоимость одной единицы каждой иностранной валюты в рублях. Рублёвые счета пересчитывать не нужно.':(data.cbrDate?'Курсы ЦБ РФ на '+esc(data.cbrDate)+'. ':'Автоматический курс пока недоступен. ' )+'Рублёвый эквивалент считается по доступному курсу.'}</div></div>`:''}`;
+ }
+ return `<article class="layer ${l.id}"><div class="layerhead"><div class="ico">${symbols[l.id]}</div><div class="layerinfo"><div class="layername">${esc(l.name)}</div><div class="desc">${esc(l.desc)}</div></div><div class="pct">${Math.round(pct(l))}%</div></div><div class="amount">${money(balance(l))}</div><div class="bar"><div class="fill" style="width:${pct(l)}%;background:${l.color==='blue'?'var(--blue)':l.color==='sand'?'var(--sand)':'var(--green)'}"></div></div><div class="goalrow"><span>До цели: ${money(Math.max(0,l.goal-balance(l)))}</span><span>Цель: ${money(l.goal)}</span></div>${extra}</article>`;
+}).join('');
+document.getElementById('addchoices').innerHTML=data.layers.map((l,i)=>`<label class="choice"><input type="radio" name="layer" value="${l.id}" ${i===0?'checked':''}><span class="ico ${l.id}">${symbols[l.id]}</span><span><b>${esc(l.name)}</b><div class="hint">${esc(l.desc)}</div></span></label>`).join('');
+const currencyOptions='<option value="RUB">Российский рубль (RUB)</option><option value="KZT">Казахстанский тенге (KZT)</option><option value="TJS">Таджикский сомони (TJS)</option><option value="USD">Доллар США (USD)</option><option value="EUR">Евро (EUR)</option><option value="CNY">Китайский юань (CNY)</option><option value="GEL">Грузинский лари (GEL)</option><option value="BYN">Белорусский рубль (BYN)</option>';
+function updateAddControls(){
+ const id=document.querySelector('input[name=layer]:checked')?.value;
+ const wrap=document.getElementById('addaccountwrap'),sel=document.getElementById('addaccountselect'),curWrap=document.getElementById('addcurrencywrap'),cur=document.getElementById('addcurrency');
+ if(id==='instant'||id==='strategic'){
+  const layer=data.layers.find(x=>x.id===id);wrap.hidden=false;curWrap.hidden=true;
+  sel.innerHTML=(layer.accounts||[]).map((a,i)=>`<option value="${i}">${esc(a.name)}${id==='strategic'?' · '+esc(a.currency):''}</option>`).join('');
+ }else{
+  wrap.hidden=true;curWrap.hidden=false;
+  if(id==='quick')cur.innerHTML='<option value="EUR">Евро (€)</option><option value="USD">Доллары ($)</option>';
+  else cur.innerHTML='<option value="RUB">Рубли (₽)</option>';
+ }
+}
+document.querySelectorAll('input[name=layer]').forEach(r=>r.onchange=updateAddControls);
+updateAddControls();
+document.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>show(b.dataset.go));
+document.querySelectorAll('[data-mode]').forEach(b=>b.onclick=()=>{data.rateMode=b.dataset.mode;save()});
+let t=document.getElementById('toggleRates');if(t)t.onclick=()=>{data.ratesOpen=!data.ratesOpen;save()};
+document.querySelectorAll('[data-instant-toggle]').forEach(b=>b.onclick=()=>{data.instantOpen=!data.instantOpen;save()});
+document.querySelectorAll('[data-strategic-toggle]').forEach(b=>b.onclick=()=>{data.strategicOpen=!data.strategicOpen;save()});
+document.querySelectorAll('[data-strategic-mode]').forEach(b=>b.onclick=()=>{data.strategicRateMode=b.dataset.strategicMode;save()});
+document.querySelectorAll('[data-strategic-rate]').forEach(input=>input.onchange=()=>{let a=data.layers.find(x=>x.id==='strategic').accounts[+input.dataset.strategicRate];a.rate=Math.max(0,+input.value||0);save()});
+['inlineEur','inlineUsd'].forEach(id=>{let input=document.getElementById(id);if(input)input.onchange=()=>{data[id==='inlineEur'?'eurRate':'usdRate']=Math.max(0,+input.value||0);save()}});
+}
+function historyForm(){
+ const box=document.getElementById('historylist');
+ if(!data.history.length){box.innerHTML='<div class="empty">Пока нет пополнений. Все новые операции будут появляться здесь.</div>';return}
+ box.innerHTML=[...data.history].reverse().map(item=>{
+  const date=new Date(item.date);
+  const dateText=isNaN(date.getTime())?'Дата не указана':date.toLocaleString('ru-RU',{day:'2-digit',month:'long',year:'numeric',hour:'2-digit',minute:'2-digit'});
+  const isWithdrawal=item.type==='withdraw';
+  return `<div style="padding:12px 0;border-bottom:1px solid var(--line)"><div style="display:flex;justify-content:space-between;gap:12px;align-items:flex-start"><div style="min-width:0"><b>${esc(item.account||item.layerName||'Счёт')}</b><div class="hint">${isWithdrawal?'Снятие':'Пополнение'} · ${esc(item.layerName||'')} · ${dateText}</div>${item.comment?`<div class="hint">${esc(item.comment)}</div>`:''}</div><b style="white-space:nowrap;color:${isWithdrawal?'#a65b50':'#267348'}">${isWithdrawal?'−':'+'}${fmt(item.amount)} ${esc(item.currency||'RUB')}</b></div></div>`;
+ }).join('');
+}
+function show(id){if(id==='history')historyForm();document.querySelectorAll('.screen').forEach(s=>s.classList.toggle('active',s.id===id));document.querySelectorAll('.nav button').forEach(b=>b.classList.toggle('active',b.dataset.go===id));if(id==='goals')goalsForm();if(id==='accounts')accountsForm();if(id==='ratesettings'){eurRate.value=data.eurRate||'';usdRate.value=data.usdRate||''}if(id==='strategicsettings')strategicAccountsForm();window.scrollTo(0,0)}
+function toast(s){let t=document.getElementById('toast');t.textContent=s;t.classList.add('show');setTimeout(()=>t.classList.remove('show'),1800)}
+let operationMode='deposit';
+function setOperationMode(mode){
+ operationMode=mode;
+ document.getElementById('depositmode').classList.toggle('active',mode==='deposit');
+ document.getElementById('withdrawmode').classList.toggle('active',mode==='withdraw');
+ document.getElementById('addbtn').textContent=mode==='deposit'?'Добавить пополнение':'Записать снятие';
+ document.getElementById('addaccountlabel').textContent=mode==='deposit'?'Счёт пополнения':'Счёт снятия';
+ document.getElementById('addamountlabel').textContent=mode==='deposit'?'Сумма пополнения':'Сумма снятия';
+ document.getElementById('operationhint').textContent=mode==='deposit'
+  ?'Пополнение изменит учётный баланс в приложении. Деньги фактически никуда не переводятся.'
+  :'Снятие уменьшит остаток выбранного счёта и будет записано в историю операций.';
+}
+document.getElementById('depositmode').onclick=()=>setOperationMode('deposit');
+document.getElementById('withdrawmode').onclick=()=>setOperationMode('withdraw');
+document.getElementById('addbtn').onclick=()=>{
+ let id=document.querySelector('input[name=layer]:checked')?.value,l=data.layers.find(x=>x.id===id),v=+document.getElementById('addamount').value,cur=document.getElementById('addcurrency').value;
+ if(!l||!(v>0)){toast('Введи сумму больше нуля');return}
+ let accountName=l.name, currency=cur, currentBalance=0, applyChange=null;
+ if(id==='instant'||id==='strategic'){
+  let index=+document.getElementById('addaccountselect').value,a=l.accounts[index];
+  if(!a){toast('Сначала добавь счёт в настройках');return}
+  accountName=a.name;currency=id==='strategic'?a.currency:'RUB';
+  currentBalance=+a.balance||0;
+  applyChange=()=>{a.balance=currentBalance+(operationMode==='deposit'?v:-v)};
+ }else if(id==='quick'){
+  if(cur==='EUR'){currentBalance=+l.eur||0;applyChange=()=>{l.eur=currentBalance+(operationMode==='deposit'?v:-v)}}
+  else{currentBalance=+l.usd||0;applyChange=()=>{l.usd=currentBalance+(operationMode==='deposit'?v:-v)}}
+ }
+ if(operationMode==='withdraw'&&v>currentBalance+1e-9){toast('Сумма снятия больше остатка на счёте');return}
+ applyChange();
+ data.history.push({date:new Date().toISOString(),type:operationMode,layerId:id,layerName:l.name,account:accountName,currency,amount:v,comment:document.getElementById('addcomment').value.trim()});
+ document.getElementById('addamount').value='';document.getElementById('addcomment').value='';save();show('home');toast(operationMode==='deposit'?'Баланс пополнен':'Снятие записано')
+};
+function goalsForm(){goalsform.innerHTML=data.layers.map(l=>`<label class="fieldlabel">Название слоя</label><input class="input" id="name_${l.id}" value="${esc(l.name)}"><label class="fieldlabel">Цель, ₽</label><input class="input" type="number" min="0" id="goal_${l.id}" value="${l.goal}">`).join('')+`<button class="primary" id="savegoals">Сохранить</button>`;document.getElementById('savegoals').onclick=()=>{data.layers.forEach(l=>{l.name=document.getElementById('name_'+l.id).value.trim()||l.name;l.goal=Math.max(0,+document.getElementById('goal_'+l.id).value||0)});save();show('home');toast('Цели сохранены')}}
+function accountsForm(){let l=data.layers[0];accountsform.innerHTML=l.accounts.map((a,i)=>`<div class="account"><input class="input" aria-label="Название счёта" data-an="${i}" value="${esc(a.name)}"><input class="input" type="number" min="0" aria-label="Баланс" data-ab="${i}" value="${a.balance}" placeholder="Баланс"><button data-del="${i}">×</button></div>`).join('');accountsform.querySelectorAll('[data-an]').forEach(x=>x.onchange=()=>{l.accounts[+x.dataset.an].name=x.value;save()});accountsform.querySelectorAll('[data-ab]').forEach(x=>x.onchange=()=>{l.accounts[+x.dataset.ab].balance=Math.max(0,+x.value||0);save()});accountsform.querySelectorAll('[data-del]').forEach(x=>x.onclick=()=>{l.accounts.splice(+x.dataset.del,1);if(!l.accounts.length)l.accounts.push({name:'Накопительный счёт 1',balance:0});save();accountsForm()})}
+document.getElementById('addaccount').onclick=()=>{data.layers[0].accounts.push({name:'Новый счёт',balance:0});save();accountsForm()};
+function strategicAccountsForm(){let l=data.layers.find(x=>x.id==='strategic');const opts='<option value="RUB">Российский рубль (RUB)</option><option value="KZT">Казахстанский тенге (KZT)</option><option value="TJS">Таджикский сомони (TJS)</option><option value="USD">Доллар США (USD)</option><option value="EUR">Евро (EUR)</option><option value="CNY">Китайский юань (CNY)</option><option value="GEL">Грузинский лари (GEL)</option><option value="BYN">Белорусский рубль (BYN)</option>';
+ strategicaccountsform.innerHTML=l.accounts.map((a,i)=>`<div class="panel" style="padding:12px;margin:12px 0"><label class="fieldlabel">Название счёта</label><input class="input" data-sa-name="${i}" value="${esc(a.name)}"><label class="fieldlabel">Валюта</label><select class="input" data-sa-cur="${i}">${opts}</select><label class="fieldlabel">Текущий остаток</label><input class="input" type="number" min="0" step="0.01" data-sa-bal="${i}" value="${a.balance}"><button class="secondary" style="margin-top:8px" data-sa-del="${i}">Удалить счёт</button></div>`).join('');
+ strategicaccountsform.querySelectorAll('[data-sa-cur]').forEach(x=>x.value=l.accounts[+x.dataset.saCur].currency);
+ strategicaccountsform.querySelectorAll('[data-sa-name]').forEach(x=>x.onchange=()=>l.accounts[+x.dataset.saName].name=x.value);
+ strategicaccountsform.querySelectorAll('[data-sa-cur]').forEach(x=>x.onchange=()=>{l.accounts[+x.dataset.saCur].currency=x.value;l.accounts[+x.dataset.saCur].rate=x.value==='RUB'?1:(+data.cbrRates?.[x.value]||0)});
+ strategicaccountsform.querySelectorAll('[data-sa-bal]').forEach(x=>x.onchange=()=>l.accounts[+x.dataset.saBal].balance=Math.max(0,+x.value||0));
+ strategicaccountsform.querySelectorAll('[data-sa-del]').forEach(x=>x.onclick=()=>{l.accounts.splice(+x.dataset.saDel,1);strategicAccountsForm()});
+}
+document.getElementById('addstrategicaccount').onclick=()=>{data.layers.find(x=>x.id==='strategic').accounts.push({name:'Новый счёт',currency:'RUB',balance:0,rate:1});strategicAccountsForm()};
+document.getElementById('saverates').onclick=()=>{data.eurRate=Math.max(0,+eurRate.value||0);data.usdRate=Math.max(0,+usdRate.value||0);save();show('home');toast('Курсы сохранены')};
+document.getElementById('export').onclick=()=>{let blob=new Blob([JSON.stringify(data,null,2)],{type:'application/json'}),a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='safety-fund-backup.json';a.click();URL.revokeObjectURL(a.href)};
+document.getElementById('importbtn').onclick=()=>importfile.click();document.getElementById('importfile').onchange=e=>{let f=e.target.files[0];if(!f)return;let r=new FileReader();r.onload=()=>{try{let x=JSON.parse(r.result);if(!x.layers||!Array.isArray(x.layers))throw Error();data=x;save();toast('Копия восстановлена')}catch(err){toast('Не удалось прочитать копию')}};r.readAsText(f)};
+document.getElementById('saveStrategic').onclick=()=>{let l=data.layers.find(x=>x.id==='strategic');l.accounts.forEach(a=>{a.balance=Math.max(0,+a.balance||0);a.rate=a.currency==='RUB'?1:(+data.cbrRates?.[a.currency]||a.rate||0)});save();show('home');toast('Счета сохранены')};
+// Local PIN gate. The PIN hash is stored on this device; no PIN or balances are sent to the hosting service.
+const PIN_HASH_KEY='safetyFundPinHash', PIN_SALT_KEY='safetyFundPinSalt';
+let pinMode='unlock';
+function bytesToHex(bytes){return Array.from(bytes).map(b=>b.toString(16).padStart(2,'0')).join('')}
+async function hashPin(pin,saltHex){
+ const salt=new Uint8Array(saltHex.match(/.{2}/g).map(x=>parseInt(x,16)));
+ const key=await crypto.subtle.importKey('raw',new TextEncoder().encode(pin),'PBKDF2',false,['deriveBits']);
+ const bits=await crypto.subtle.deriveBits({name:'PBKDF2',salt,iterations:150000,hash:'SHA-256'},key,256);
+ return bytesToHex(new Uint8Array(bits));
+}
+function showPinGate(mode){
+ pinMode=mode;const veil=document.getElementById('pinveil');veil.classList.add('show');
+ document.getElementById('pinentry').value='';document.getElementById('pinerror').textContent='';
+ const hasPin=!!localStorage.getItem(PIN_HASH_KEY);
+ document.getElementById('pinheading').textContent=mode==='setup'?'Создай PIN-код':'Safety Fund';
+ document.getElementById('pinmessage').textContent=mode==='setup'?'Придумай код из 4–6 цифр для защиты приложения.':'Введи PIN-код, чтобы открыть приложение.';
+ document.getElementById('pinconfirm').textContent=mode==='setup'?'Создать PIN-код':'Открыть приложение';
+ document.getElementById('pinskip').hidden=!(mode==='setup'&&!hasPin);
+ setTimeout(()=>document.getElementById('pinentry').focus(),80);
+}
+function hidePinGate(){document.getElementById('pinveil').classList.remove('show')}
+async function submitPin(){
+ const pin=document.getElementById('pinentry').value;
+ if(!/^\d{4,6}$/.test(pin)){document.getElementById('pinerror').textContent='Нужно ввести 4–6 цифр.';return}
+ try{
+  if(pinMode==='setup'){
+   const salt=bytesToHex(crypto.getRandomValues(new Uint8Array(16)));
+   const hash=await hashPin(pin,salt);
+   localStorage.setItem(PIN_SALT_KEY,salt);localStorage.setItem(PIN_HASH_KEY,hash);
+   hidePinGate();toast('PIN-код создан');
+  }else{
+   const salt=localStorage.getItem(PIN_SALT_KEY),expected=localStorage.getItem(PIN_HASH_KEY);
+   const actual=await hashPin(pin,salt);
+   if(actual!==expected){document.getElementById('pinerror').textContent='Неверный PIN-код. Попробуй ещё раз.';document.getElementById('pinentry').value='';return}
+   hidePinGate();
+  }
+ }catch(e){document.getElementById('pinerror').textContent='Не удалось проверить PIN. Открой приложение через HTTPS и попробуй снова.'}
+}
+document.getElementById('pinconfirm').onclick=submitPin;
+document.getElementById('pinentry').addEventListener('keydown',e=>{if(e.key==='Enter')submitPin()});
+document.getElementById('pinskip').onclick=hidePinGate;
+document.getElementById('savepin').onclick=async()=>{
+ const a=document.getElementById('newpin').value,b=document.getElementById('confirmpin').value;
+ if(!/^\d{4,6}$/.test(a)){toast('PIN должен состоять из 4–6 цифр');return}
+ if(a!==b){toast('Коды не совпадают');return}
+ try{const salt=bytesToHex(crypto.getRandomValues(new Uint8Array(16)));localStorage.setItem(PIN_SALT_KEY,salt);localStorage.setItem(PIN_HASH_KEY,await hashPin(a,salt));document.getElementById('newpin').value='';document.getElementById('confirmpin').value='';show('settings');toast('PIN-код сохранён')}catch(e){toast('PIN доступен после размещения на HTTPS')}
+};
+document.getElementById('disablepin').onclick=()=>{localStorage.removeItem(PIN_HASH_KEY);localStorage.removeItem(PIN_SALT_KEY);show('settings');toast('PIN-код отключён')};
+document.getElementById('lockNow').onclick=()=>showPinGate('unlock');
+let autoLockTimer=null;
+document.addEventListener('visibilitychange',()=>{
+ if(document.visibilityState==='hidden'&&localStorage.getItem(PIN_HASH_KEY)){
+  autoLockTimer=setTimeout(()=>showPinGate('unlock'),30000);
+ }else if(document.visibilityState==='visible'&&autoLockTimer){clearTimeout(autoLockTimer);autoLockTimer=null}
+});
+
+render();
+if(localStorage.getItem(PIN_HASH_KEY))showPinGate('unlock');else showPinGate('setup');
+loadCbrRates();
+if('serviceWorker' in navigator){
+ window.addEventListener('load',()=>navigator.serviceWorker.register('./sw.js').catch(()=>{}));
+}
+document.addEventListener('visibilitychange',()=>{
+ if(document.visibilityState==='visible')loadCbrRates();
+});
+</script>
+</body></html>,balance:+quickLayer.usd||0});
+  quickLayer.currencies.forEach(c=>{c.balance=+c.balance||0;c.name=c.name||c.code;c.symbol=c.symbol||c.code});
+ }
+ quickLayer.eur=quickLayer.currencies.find(c=>c.code==='EUR')?.balance||0;
+ quickLayer.usd=quickLayer.currencies.find(c=>c.code==='USD')?.balance||0;
+}
 if(!Array.isArray(data.history))data.history=[];
 const fmt=n=>new Intl.NumberFormat('ru-RU',{maximumFractionDigits:2}).format(Number(n)||0);
 const money=n=>fmt(n)+' ₽';const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
