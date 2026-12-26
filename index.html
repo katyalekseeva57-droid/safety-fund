@@ -54,6 +54,7 @@ body{background:var(--bg);color:#263b33}
     <details class="settings-group"><summary class="settings-group-head"><span><b>Цели и накопления</b><small>Цели, счета и слои</small></span><span class="settings-chevron">⌄</span></summary><div class="settings-group-body">
         <div class="settingsrow" data-go="goals"><div><b>Цели и слои</b><div class="hint">Названия и целевые суммы</div></div></div>
         <div class="settingsrow" data-go="accounts"><div><b>Счета мгновенного слоя</b><div class="hint">Добавление и изменение остатков</div></div></div>
+        <div class="settingsrow" data-go="quickaccounts"><div><b>Рублёвые счета быстрого слоя</b><div class="hint">Добавление и изменение остатков</div></div></div>
         <div class="settingsrow" data-go="strategicsettings"><div><b>Счета стратегического слоя</b><div class="hint">Иностранные и рублёвые накопления</div></div></div>
       </div></details>
     <details class="settings-group"><summary class="settings-group-head"><span><b>История</b><small>Пополнения и снятия</small></span><span class="settings-chevron">⌄</span></summary><div class="settings-group-body">
@@ -77,6 +78,9 @@ body{background:var(--bg);color:#263b33}
 </section>
 <section id="accounts" class="screen">
   <button class="back" data-go="settings">← Настройки</button><h2 class="section">Рублёвые счета</h2><div class="panel"><div id="accountsform"></div><button class="secondary" id="addaccount">＋ Добавить счёт</button></div>
+</section>
+<section id="quickaccounts" class="screen">
+  <button class="back" data-go="settings">← Настройки</button><h2 class="section">Рублёвые счета быстрого слоя</h2><div class="panel"><div id="quickaccountsform"></div><button class="secondary" id="addquickaccount">＋ Добавить счёт</button></div>
 </section>
 <section id="strategicsettings" class="screen">
   <button class="back" data-go="settings">← Настройки</button><h2 class="section">Счета стратегического слоя</h2>
@@ -116,6 +120,9 @@ if(strategicLayer&&!Array.isArray(strategicLayer.accounts)){
  strategicLayer.accounts=[{name:'Иностранный счёт',currency:strategicLayer.currency||'KZT',balance:+strategicLayer.foreignAmount||0,rate:+strategicLayer.foreignRate||0}];
 }
 if(strategicLayer&&Array.isArray(strategicLayer.accounts))strategicLayer.accounts.forEach(a=>{a.currency=a.currency||'RUB';a.balance=+a.balance||0;a.name=a.name||'Накопительный счёт';a.rate=+a.rate||0});
+const quickLayer=data.layers.find(x=>x.id==='quick');
+if(quickLayer&&!Array.isArray(quickLayer.rubAccounts))quickLayer.rubAccounts=[];
+if(quickLayer)quickLayer.rubAccounts.forEach(a=>{a.name=a.name||'Накопительный счёт';a.balance=+a.balance||0});
 if(!Array.isArray(data.history))data.history=[];
 const fmt=n=>new Intl.NumberFormat('ru-RU',{maximumFractionDigits:2}).format(Number(n)||0);
 const money=n=>fmt(n)+' ₽';const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -167,7 +174,7 @@ async function loadCbrRates(){
   render();
  }
 }
-function balance(l){if(l.id==='instant')return l.accounts.reduce((a,x)=>a+(+x.balance||0),0);if(l.id==='quick')return (+l.eur||0)*(+data.eurRate||0)+(+l.usd||0)*(+data.usdRate||0);if(l.id==='strategic')return (l.accounts||[]).reduce((sum,a)=>{const rate=a.currency==='RUB'?1:(data.strategicRateMode==='manual'?(+a.rate||0):(+data.cbrRates?.[a.currency]||+a.rate||0));return sum+(+a.balance||0)*rate},0);return 0}
+function balance(l){if(l.id==='instant')return l.accounts.reduce((a,x)=>a+(+x.balance||0),0);if(l.id==='quick')return (+l.eur||0)*(+data.eurRate||0)+(+l.usd||0)*(+data.usdRate||0)+(l.rubAccounts||[]).reduce((sum,a)=>sum+(+a.balance||0),0);if(l.id==='strategic')return (l.accounts||[]).reduce((sum,a)=>{const rate=a.currency==='RUB'?1:(data.strategicRateMode==='manual'?(+a.rate||0):(+data.cbrRates?.[a.currency]||+a.rate||0));return sum+(+a.balance||0)*rate},0);return 0}
 function pct(l){return l.goal>0?Math.min(100,balance(l)/l.goal*100):0}
 function render(){
 let total=data.layers.reduce((a,l)=>a+balance(l),0),goal=data.layers.reduce((a,l)=>a+(+l.goal||0),0);
@@ -187,6 +194,8 @@ document.getElementById('layers').innerHTML=data.layers.map(l=>{
   ${data.instantOpen?`<div class="rates">${(l.accounts||[]).length?(l.accounts||[]).map(a=>`<div class="rate-line" style="align-items:center;gap:8px"><span>${esc(a.name)}</span><b>${fmt(a.balance)} ₽</b></div>`).join(''):'<div class="empty">Пока нет добавленных счетов</div>'}</div>`:''}`;
  }else if(l.id==='quick'){
   extra=`<div class="currencyrows"><div class="currency"><span>Евро</span><strong>€ ${fmt(l.eur)}</strong></div><div class="currency"><span>Доллары</span><strong>$ ${fmt(l.usd)}</strong></div></div>
+  <div class="ratehead"><span>Рублёвые счета</span><button class="chev" data-quick-rub-toggle>${data.quickRubOpen?'⌃':'⌄'}</button></div>
+  ${data.quickRubOpen?`<div class="rates">${(l.rubAccounts||[]).length?(l.rubAccounts||[]).map(a=>`<div class="rate-line"><span>${esc(a.name)}</span><b>${fmt(a.balance)} ₽</b></div>`).join(''):'<div class="empty">Пока нет добавленных счетов</div>'}</div>`:''}
   <div class="ratehead"><span>Курс пересчёта</span><div class="ratecontrols"><div class="seg"><button data-mode="auto" class="${data.rateMode==='auto'?'active':''}">Авто</button><button data-mode="manual" class="${data.rateMode==='manual'?'active':''}">Вручную</button></div><button class="chev" id="toggleRates">${data.ratesOpen?'⌃':'⌄'}</button></div></div>
   ${data.ratesOpen?`<div class="rates">${data.rateMode==='manual'?`<div class="rate-line"><label for="inlineEur">EUR/RUB</label><input class="manualrate" id="inlineEur" type="number" min="0" step="0.0001" inputmode="decimal" placeholder="Курс EUR" value="${data.eurRate||''}"></div><div class="rate-line"><label for="inlineUsd">USD/RUB</label><input class="manualrate" id="inlineUsd" type="number" min="0" step="0.0001" inputmode="decimal" placeholder="Курс USD" value="${data.usdRate||''}"></div><div class="rate-note">Введи курс — рублёвый эквивалент пересчитается автоматически.</div>`:`<div class="rate-line"><span>EUR/RUB</span><span>${data.eurRate?fmt(data.eurRate)+' ₽':'Курс не задан'}</span></div><div class="rate-line"><span>USD/RUB</span><span>${data.usdRate?fmt(data.usdRate)+' ₽':'Курс не задан'}</span></div><div class="rate-note">${data.cbrDate?`Автоматические курсы ЦБ РФ на ${esc(data.cbrDate)}. Данные через зеркало официальной публикации.`:(data.cbrError?`Не удалось обновить курсы ЦБ РФ. Используются последние сохранённые значения.`:`Загружаем официальные курсы ЦБ РФ…`)}</div>`}</div>`:''}`;
  }else if(l.id==='strategic'){
@@ -200,9 +209,10 @@ const currencyOptions='<option value="RUB">Российский рубль (RUB)
 function updateAddControls(){
  const id=document.querySelector('input[name=layer]:checked')?.value;
  const wrap=document.getElementById('addaccountwrap'),sel=document.getElementById('addaccountselect'),curWrap=document.getElementById('addcurrencywrap'),cur=document.getElementById('addcurrency');
- if(id==='instant'||id==='strategic'){
+ if(id==='instant'||id==='strategic'||id==='quick'){
   const layer=data.layers.find(x=>x.id===id);wrap.hidden=false;curWrap.hidden=true;
-  sel.innerHTML=(layer.accounts||[]).map((a,i)=>`<option value="${i}">${esc(a.name)}${id==='strategic'?' · '+esc(a.currency):''}</option>`).join('');
+  const accounts=id==='quick'?(layer.rubAccounts||[]):(layer.accounts||[]);
+  sel.innerHTML=accounts.map((a,i)=>`<option value="${i}">${esc(a.name)}${id==='strategic'?' · '+esc(a.currency):''}</option>`).join('');
  }else{
   wrap.hidden=true;curWrap.hidden=false;
   if(id==='quick')cur.innerHTML='<option value="EUR">Евро (€)</option><option value="USD">Доллары ($)</option>';
@@ -216,6 +226,7 @@ document.querySelectorAll('[data-mode]').forEach(b=>b.onclick=()=>{data.rateMode
 let t=document.getElementById('toggleRates');if(t)t.onclick=()=>{data.ratesOpen=!data.ratesOpen;save()};
 document.querySelectorAll('[data-instant-toggle]').forEach(b=>b.onclick=()=>{data.instantOpen=!data.instantOpen;save()});
 document.querySelectorAll('[data-strategic-toggle]').forEach(b=>b.onclick=()=>{data.strategicOpen=!data.strategicOpen;save()});
+document.querySelectorAll('[data-quick-rub-toggle]').forEach(b=>b.onclick=()=>{data.quickRubOpen=!data.quickRubOpen;save()});
 document.querySelectorAll('[data-strategic-mode]').forEach(b=>b.onclick=()=>{data.strategicRateMode=b.dataset.strategicMode;save()});
 document.querySelectorAll('[data-strategic-rate]').forEach(input=>input.onchange=()=>{let a=data.layers.find(x=>x.id==='strategic').accounts[+input.dataset.strategicRate];a.rate=Math.max(0,+input.value||0);save()});
 ['inlineEur','inlineUsd'].forEach(id=>{let input=document.getElementById(id);if(input)input.onchange=()=>{data[id==='inlineEur'?'eurRate':'usdRate']=Math.max(0,+input.value||0);save()}});
@@ -230,7 +241,7 @@ function historyForm(){
   return `<div style="padding:12px 0;border-bottom:1px solid var(--line)"><div style="display:flex;justify-content:space-between;gap:12px;align-items:flex-start"><div style="min-width:0"><b>${esc(item.account||item.layerName||'Счёт')}</b><div class="hint">${isWithdrawal?'Снятие':'Пополнение'} · ${esc(item.layerName||'')} · ${dateText}</div>${item.comment?`<div class="hint">${esc(item.comment)}</div>`:''}</div><b style="white-space:nowrap;color:${isWithdrawal?'#a65b50':'#267348'}">${isWithdrawal?'−':'+'}${fmt(item.amount)} ${esc(item.currency||'RUB')}</b></div></div>`;
  }).join('');
 }
-function show(id){if(id==='history')historyForm();document.querySelectorAll('.screen').forEach(s=>s.classList.toggle('active',s.id===id));document.querySelectorAll('.nav button').forEach(b=>b.classList.toggle('active',b.dataset.go===id));if(id==='goals')goalsForm();if(id==='accounts')accountsForm();if(id==='ratesettings'){eurRate.value=data.eurRate||'';usdRate.value=data.usdRate||''}if(id==='strategicsettings')strategicAccountsForm();window.scrollTo(0,0)}
+function show(id){if(id==='history')historyForm();document.querySelectorAll('.screen').forEach(s=>s.classList.toggle('active',s.id===id));document.querySelectorAll('.nav button').forEach(b=>b.classList.toggle('active',b.dataset.go===id));if(id==='goals')goalsForm();if(id==='accounts')accountsForm();if(id==='quickaccounts')quickAccountsForm();if(id==='ratesettings'){eurRate.value=data.eurRate||'';usdRate.value=data.usdRate||''}if(id==='strategicsettings')strategicAccountsForm();window.scrollTo(0,0)}
 function toast(s){let t=document.getElementById('toast');t.textContent=s;t.classList.add('show');setTimeout(()=>t.classList.remove('show'),1800)}
 let operationMode='deposit';
 function setOperationMode(mode){
@@ -250,8 +261,8 @@ document.getElementById('addbtn').onclick=()=>{
  let id=document.querySelector('input[name=layer]:checked')?.value,l=data.layers.find(x=>x.id===id),v=+document.getElementById('addamount').value,cur=document.getElementById('addcurrency').value;
  if(!l||!(v>0)){toast('Введи сумму больше нуля');return}
  let accountName=l.name, currency=cur, currentBalance=0, applyChange=null;
- if(id==='instant'||id==='strategic'){
-  let index=+document.getElementById('addaccountselect').value,a=l.accounts[index];
+ if(id==='instant'||id==='strategic'||id==='quick'){
+  let index=+document.getElementById('addaccountselect').value,a=id==='quick'?l.rubAccounts[index]:l.accounts[index];
   if(!a){toast('Сначала добавь счёт в настройках');return}
   accountName=a.name;currency=id==='strategic'?a.currency:'RUB';
   currentBalance=+a.balance||0;
@@ -268,6 +279,8 @@ document.getElementById('addbtn').onclick=()=>{
 function goalsForm(){goalsform.innerHTML=data.layers.map(l=>`<label class="fieldlabel">Название слоя</label><input class="input" id="name_${l.id}" value="${esc(l.name)}"><label class="fieldlabel">Цель, ₽</label><input class="input" type="number" min="0" id="goal_${l.id}" value="${l.goal}">`).join('')+`<button class="primary" id="savegoals">Сохранить</button>`;document.getElementById('savegoals').onclick=()=>{data.layers.forEach(l=>{l.name=document.getElementById('name_'+l.id).value.trim()||l.name;l.goal=Math.max(0,+document.getElementById('goal_'+l.id).value||0)});save();show('home');toast('Цели сохранены')}}
 function accountsForm(){let l=data.layers[0];accountsform.innerHTML=l.accounts.map((a,i)=>`<div class="account"><input class="input" aria-label="Название счёта" data-an="${i}" value="${esc(a.name)}"><input class="input" type="number" min="0" aria-label="Баланс" data-ab="${i}" value="${a.balance}" placeholder="Баланс"><button data-del="${i}">×</button></div>`).join('');accountsform.querySelectorAll('[data-an]').forEach(x=>x.onchange=()=>{l.accounts[+x.dataset.an].name=x.value;save()});accountsform.querySelectorAll('[data-ab]').forEach(x=>x.onchange=()=>{l.accounts[+x.dataset.ab].balance=Math.max(0,+x.value||0);save()});accountsform.querySelectorAll('[data-del]').forEach(x=>x.onclick=()=>{l.accounts.splice(+x.dataset.del,1);if(!l.accounts.length)l.accounts.push({name:'Накопительный счёт 1',balance:0});save();accountsForm()})}
 document.getElementById('addaccount').onclick=()=>{data.layers[0].accounts.push({name:'Новый счёт',balance:0});save();accountsForm()};
+function quickAccountsForm(){const l=data.layers.find(x=>x.id==='quick');const box=document.getElementById('quickaccountsform');box.innerHTML=(l.rubAccounts||[]).map((a,i)=>'<div class="account"><input class="input" aria-label="Название счёта" data-qan="'+i+'" value="'+esc(a.name)+'"><input class="input" type="number" min="0" step="0.01" aria-label="Баланс" data-qab="'+i+'" value="'+a.balance+'" placeholder="Баланс"><button type="button" data-qdel="'+i+'">×</button></div>').join('');box.querySelectorAll('[data-qan]').forEach(x=>x.onchange=()=>{l.rubAccounts[+x.dataset.qan].name=x.value.trim()||'Накопительный счёт';save()});box.querySelectorAll('[data-qab]').forEach(x=>x.onchange=()=>{l.rubAccounts[+x.dataset.qab].balance=Math.max(0,+x.value||0);save()});box.querySelectorAll('[data-qdel]').forEach(x=>x.onclick=()=>{const i=+x.dataset.qdel;if((+l.rubAccounts[i].balance||0)>0){toast('Сначала обнули остаток счёта');return}l.rubAccounts.splice(i,1);save();quickAccountsForm()})}
+document.getElementById('addquickaccount').onclick=()=>{data.layers.find(x=>x.id==='quick').rubAccounts.push({name:'Новый счёт',balance:0});save();quickAccountsForm()};
 function strategicAccountsForm(){let l=data.layers.find(x=>x.id==='strategic');const opts='<option value="RUB">Российский рубль (RUB)</option><option value="KZT">Казахстанский тенге (KZT)</option><option value="TJS">Таджикский сомони (TJS)</option><option value="USD">Доллар США (USD)</option><option value="EUR">Евро (EUR)</option><option value="CNY">Китайский юань (CNY)</option><option value="GEL">Грузинский лари (GEL)</option><option value="BYN">Белорусский рубль (BYN)</option>';
  strategicaccountsform.innerHTML=l.accounts.map((a,i)=>`<div class="panel" style="padding:12px;margin:12px 0"><label class="fieldlabel">Название счёта</label><input class="input" data-sa-name="${i}" value="${esc(a.name)}"><label class="fieldlabel">Валюта</label><select class="input" data-sa-cur="${i}">${opts}</select><label class="fieldlabel">Текущий остаток</label><input class="input" type="number" min="0" step="0.01" data-sa-bal="${i}" value="${a.balance}"><button class="secondary" style="margin-top:8px" data-sa-del="${i}">Удалить счёт</button></div>`).join('');
  strategicaccountsform.querySelectorAll('[data-sa-cur]').forEach(x=>x.value=l.accounts[+x.dataset.saCur].currency);
