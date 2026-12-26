@@ -1,4 +1,4 @@
-const CACHE_NAME = "safety-fund-shell-v2";
+const CACHE_NAME = "safety-fund-shell-v8";
 const APP_SHELL = [
   "./",
   "./index.html",
