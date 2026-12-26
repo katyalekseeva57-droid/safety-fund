@@ -180,7 +180,7 @@ async function loadCbrRates(){
   render();
  }
 }
-function balance(l){if(l.id==='instant')return l.accounts.reduce((a,x)=>a+(+x.balance||0),0);if(l.id==='quick')return (l.currencies||[]).reduce((sum,c)=>sum+(+c.balance||0)*(+(data.cbrRates?.[c.code]||(c.code==='EUR'?data.eurRate:c.code==='USD'?data.usdRate:0))||0),0);if(l.id==='strategic')return (l.accounts||[]).reduce((sum,a)=>{const rate=a.currency==='RUB'?1:(data.strategicRateMode==='manual'?(+a.rate||0):(+data.cbrRates?.[a.currency]||+a.rate||0));return sum+(+a.balance||0)*rate},0);return 0}
+function balance(l){if(l.id==='instant')return l.accounts.reduce((a,x)=>a+(+x.balance||0),0);if(l.id==='quick')return (l.currencies||[]).reduce((sum,c)=>{const rate=data.rateMode==='manual'?(c.code==='EUR'?data.eurRate:c.code==='USD'?data.usdRate:(data.quickManualRates?.[c.code]||0)):(data.cbrRates?.[c.code]||(c.code==='EUR'?data.eurRate:c.code==='USD'?data.usdRate:0));return sum+(+c.balance||0)*(+rate||0)},0);if(l.id==='strategic')return (l.accounts||[]).reduce((sum,a)=>{const rate=a.currency==='RUB'?1:(data.strategicRateMode==='manual'?(+a.rate||0):(+data.cbrRates?.[a.currency]||+a.rate||0));return sum+(+a.balance||0)*rate},0);return 0}
 function pct(l){return l.goal>0?Math.min(100,balance(l)/l.goal*100):0}
 function render(){
 let total=data.layers.reduce((a,l)=>a+balance(l),0),goal=data.layers.reduce((a,l)=>a+(+l.goal||0),0);
