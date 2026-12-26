@@ -116,16 +116,9 @@ if(strategicLayer&&!Array.isArray(strategicLayer.accounts)){
  strategicLayer.accounts=[{name:'Иностранный счёт',currency:strategicLayer.currency||'KZT',balance:+strategicLayer.foreignAmount||0,rate:+strategicLayer.foreignRate||0}];
 }
 if(strategicLayer&&Array.isArray(strategicLayer.accounts))strategicLayer.accounts.forEach(a=>{a.currency=a.currency||'RUB';a.balance=+a.balance||0;a.name=a.name||'Накопительный счёт';a.rate=+a.rate||0});
-// Quick-layer currency metadata preparation.
-{
- const ql=data.layers.find(x=>x.id==='quick');
- if(ql&&!Array.isArray(ql.currencies)){
-  ql.currencies=[
-   {code:'EUR',name:'Евро',symbol:'€',balance:+ql.eur||0},
-   {code:'USD',name:'Доллары США',symbol:'$',balance:+ql.usd||0}
-  ];
- }
-}
+const quickLayer=data.layers.find(x=>x.id==='quick');
+if(quickLayer&&!Array.isArray(quickLayer.rubAccounts))quickLayer.rubAccounts=[];
+if(quickLayer)quickLayer.rubAccounts.forEach(a=>{a.name=a.name||'Накопительный счёт';a.balance=+a.balance||0});
 if(!Array.isArray(data.history))data.history=[];
 const fmt=n=>new Intl.NumberFormat('ru-RU',{maximumFractionDigits:2}).format(Number(n)||0);
 const money=n=>fmt(n)+' ₽';const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -177,7 +170,7 @@ async function loadCbrRates(){
   render();
  }
 }
-function balance(l){if(l.id==='instant')return l.accounts.reduce((a,x)=>a+(+x.balance||0),0);if(l.id==='quick')return (+l.eur||0)*(+data.eurRate||0)+(+l.usd||0)*(+data.usdRate||0);if(l.id==='strategic')return (l.accounts||[]).reduce((sum,a)=>{const rate=a.currency==='RUB'?1:(data.strategicRateMode==='manual'?(+a.rate||0):(+data.cbrRates?.[a.currency]||+a.rate||0));return sum+(+a.balance||0)*rate},0);return 0}
+function balance(l){if(l.id==='instant')return l.accounts.reduce((a,x)=>a+(+x.balance||0),0);if(l.id==='quick')return (+l.eur||0)*(+data.eurRate||0)+(+l.usd||0)*(+data.usdRate||0)+(l.rubAccounts||[]).reduce((sum,a)=>sum+(+a.balance||0),0);if(l.id==='strategic')return (l.accounts||[]).reduce((sum,a)=>{const rate=a.currency==='RUB'?1:(data.strategicRateMode==='manual'?(+a.rate||0):(+data.cbrRates?.[a.currency]||+a.rate||0));return sum+(+a.balance||0)*rate},0);return 0}
 function pct(l){return l.goal>0?Math.min(100,balance(l)/l.goal*100):0}
 function render(){
 let total=data.layers.reduce((a,l)=>a+balance(l),0),goal=data.layers.reduce((a,l)=>a+(+l.goal||0),0);
