@@ -32,7 +32,7 @@ body{background:var(--bg);color:#263b33}
 .settingsrow>div>b{font-size:14px;font-weight:600;color:#40574a}
 
 .layer-guide{line-height:1.5}.guide-intro{font-size:14px;color:#526258;margin:0 0 16px}.guide-layer{padding:14px 0;border-top:1px solid var(--line)}.guide-layer:first-of-type{border-top:0}.guide-head{display:flex;align-items:center;gap:12px;margin-bottom:9px}.guide-number{width:38px;height:38px;display:grid;place-items:center;border-radius:13px;font-size:20px;font-weight:800;flex-shrink:0}.guide-layer.instant .guide-number{background:var(--softgreen);color:#267b49}.guide-layer.quick .guide-number{background:var(--softblue);color:#287e9d}.guide-layer.strategic .guide-number{background:var(--softsand);color:#88722b}.guide-head b{display:block;font-size:17px;color:var(--ink)}.guide-head small{display:block;font-size:12px;color:var(--muted);margin-top:1px}.guide-layer p{font-size:13px;margin:6px 0 0;color:#46564c}.layer-guide h3{font-size:17px;color:var(--ink);margin:0 0 12px}.risk-table-wrap{overflow-x:auto}.risk-table{width:100%;border-collapse:collapse;font-size:12px;line-height:1.4}.risk-table th{text-align:left;color:#53675a;font-size:12px;padding:8px 7px;border-bottom:1px solid var(--line)}.risk-table td{vertical-align:top;padding:9px 7px;border-bottom:1px solid var(--line)}.risk-table td:first-child{width:39%;font-weight:650;color:#354b3d}.risk-table td:last-child{color:#536258}.risk-table tr:last-child td{border-bottom:0}
-</style>
+\n.guide-sheet-backdrop{position:fixed;inset:0;z-index:900;background:#172b2380;display:flex;align-items:flex-end;justify-content:center;padding:16px}.guide-sheet-backdrop[hidden]{display:none}.guide-sheet{width:100%;max-width:580px;background:var(--card);border-radius:24px;padding:12px 18px calc(18px + env(safe-area-inset-bottom));box-shadow:0 -8px 36px #172b2330;animation:guideSheetIn .2s ease-out}.guide-sheet-handle{width:38px;height:4px;border-radius:8px;background:#c4d0c7;margin:0 auto 15px}.guide-sheet-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;color:var(--ink);font-size:18px}.guide-sheet-close{border:0;background:#edf1ec;color:#526258;border-radius:50%;width:34px;height:34px;font-size:23px;line-height:1}.guide-sheet-option{display:block;width:100%;text-align:left;border:0;border-top:1px solid var(--line);background:transparent;padding:16px 2px;color:var(--ink)}.guide-sheet-option span{display:block;font-weight:750;font-size:15px}.guide-sheet-option small{display:block;margin-top:5px;color:var(--muted);font-size:12px}@keyframes guideSheetIn{from{transform:translateY(25px);opacity:.6}to{transform:translateY(0);opacity:1}}\n</style>
 </head>
 <body>
 <div class="app">
@@ -58,7 +58,7 @@ body{background:var(--bg);color:#263b33}
         <div class="settingsrow" data-go="accounts"><div><b>Счета мгновенного слоя</b><div class="hint">Добавление и изменение остатков</div></div></div>
         <div class="settingsrow" data-go="quickaccounts"><div><b>Рублёвые счета быстрого слоя</b><div class="hint">Добавление и изменение остатков</div></div></div>
         <div class="settingsrow" data-go="strategicsettings"><div><b>Счета стратегического слоя</b><div class="hint">Иностранные и рублёвые накопления</div></div></div>
-        <div class="settingsrow" data-go="layerguide"><div><b>Памятка по трём слоям</b><div class="hint">Назначение слоёв и защита от рисков</div></div></div>
+        <div class="settingsrow" data-sheet="guidesheet"><div><b>Памятки по слоям</b><div class="hint">Описание слоёв и защита от рисков</div></div></div>
       </div></details>
     <details class="settings-group"><summary class="settings-group-head"><span><b>История</b><small>Пополнения и снятия</small></span><span class="settings-chevron">⌄</span></summary><div class="settings-group-body">
         <div class="settingsrow" data-go="history"><div><b>История операций</b><div class="hint">Все внесённые суммы по датам и счетам</div></div></div>
@@ -95,7 +95,8 @@ body{background:var(--bg);color:#263b33}
       <p><b>Защита от кризисов:</b> высокая.</p>
     </div>
   </div>
-  <div class="panel layer-guide">
+  </section>
+<section id="riskguide" class="screen">\n  <button class="back" data-go="settings">← Настройки</button><h2 class="section">Какой слой закрывает какой риск</h2>\n  <div class="panel layer-guide">
     <h3>Какой слой закрывает какой риск</h3>
     <div class="risk-table-wrap"><table class="risk-table">
       <thead><tr><th>Риск</th><th>Что его закрывает</th></tr></thead>
@@ -112,8 +113,7 @@ body{background:var(--bg);color:#263b33}
       </tbody>
     </table></div>
   </div>
-</section>
-<section id="history" class="screen">
+\n</section>\n<section id="history" class="screen">
   <button class="back" data-go="settings">← Настройки</button><h2 class="section">История пополнений</h2>
   <div class="panel" id="historylist"></div>
 </section>
@@ -149,7 +149,14 @@ body{background:var(--bg);color:#263b33}
 </section>
 </div>
 <nav class="bottom"><div class="nav"><button class="active" data-go="home">Главная</button><button data-go="add">Пополнить</button><button data-go="settings">Настройки</button></div></nav>
-<div class="toast" id="toast"></div>
+<div class="toast" id="toast"></div>\n<div class="guide-sheet-backdrop" id="guidesheet" hidden>
+  <div class="guide-sheet" role="dialog" aria-modal="true" aria-labelledby="guidesheettitle">
+    <div class="guide-sheet-handle"></div><div class="guide-sheet-head"><b id="guidesheettitle">Памятки по слоям</b><button type="button" class="guide-sheet-close" data-sheet-close aria-label="Закрыть">×</button></div>
+    <button type="button" class="guide-sheet-option" data-go="layerguide"><span>Описание трёх слоёв</span><small>Для чего нужен каждый слой и как он устроен</small></button>
+    <button type="button" class="guide-sheet-option" data-go="riskguide"><span>Какой слой закрывает какой риск</span><small>Таблица рисков и способов защиты</small></button>
+  </div>
+</div>
+
 <div class="pinveil" id="pinveil" aria-modal="true" role="dialog">
  <div class="pinbox"><div class="shield"><svg viewBox="0 0 48 48" width="31" height="31" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"><path d="M24 4 40 10v12c0 10-6.8 17.5-16 22C14.8 39.5 8 32 8 22V10L24 4Z"/><path d="m16 23 5.2 5.2L32 17"/></svg></div>
  <h2 id="pinheading">Safety Fund</h2><p id="pinmessage">Введи PIN-код, чтобы открыть приложение.</p>
@@ -325,6 +332,11 @@ function updateAddControls(){
 document.querySelectorAll('input[name=layer]').forEach(r=>r.onchange=updateAddControls);
 updateAddControls();
 document.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>show(b.dataset.go));
+document.querySelectorAll('[data-sheet]').forEach(b=>b.onclick=()=>{const el=document.getElementById(b.dataset.sheet);if(el)el.hidden=false});
+document.querySelectorAll('[data-sheet-close]').forEach(b=>b.onclick=()=>{const el=b.closest('.guide-sheet-backdrop');if(el)el.hidden=true});
+document.querySelectorAll('.guide-sheet-backdrop').forEach(el=>el.addEventListener('click',e=>{if(e.target===el)el.hidden=true}));
+document.querySelectorAll('.guide-sheet-option[data-go]').forEach(b=>b.onclick=()=>{document.getElementById('guidesheet').hidden=true;show(b.dataset.go)});
+
 document.querySelectorAll('[data-mode]').forEach(b=>b.onclick=()=>{data.rateMode=b.dataset.mode;save()});
 let t=document.getElementById('toggleRates');if(t)t.onclick=()=>{data.ratesOpen=!data.ratesOpen;save()};
 document.querySelectorAll('[data-instant-toggle]').forEach(b=>b.onclick=()=>{data.instantOpen=!data.instantOpen;save()});
