@@ -327,8 +327,9 @@ function statisticsForm(){
  }
  const dateLabel=p=>p?new Date(p.date).toLocaleDateString('ru-RU',{day:'2-digit',month:'short'}):'—';
  const periodButtons=[['30','Месяц'],['90','3 месяца'],['180','6 месяцев'],['365','Год'],['all','Всё время']].map(([v,label])=>'<button type="button" data-stat-period="'+v+'" style="border:0;border-radius:22px;padding:7px 10px;font-size:12px;font-weight:650;white-space:nowrap;background:'+(statsPeriod===v?'#d9f1e2':'#eceeec')+';color:'+(statsPeriod===v?'#168047':'#303733')+'">'+label+'</button>').join('');
- const deposits=data.history.filter(x=>x.type==='deposit').reduce((sum,x)=>sum+(+x.amount||0),0);
- const withdrawals=data.history.filter(x=>x.type==='withdraw').reduce((sum,x)=>sum+(+x.amount||0),0);
+ const operationRub=x=>Number.isFinite(+x.amountRub)?(+x.amountRub):(+x.amount||0)*statsCurrencyRate(x.currency||'RUB');
+ const deposits=data.history.filter(x=>x.type==='deposit').reduce((sum,x)=>sum+operationRub(x),0);
+ const withdrawals=data.history.filter(x=>x.type==='withdraw').reduce((sum,x)=>sum+operationRub(x),0);
  const layers=data.layers.map(l=>({name:l.name,value:balance(l),id:l.id})).filter(x=>x.value>0);
  const total=layers.reduce((sum,x)=>sum+x.value,0);
  const amountRows=layers.length?layers.map(x=>{const share=total>0?x.value/total*100:0;const color=x.id==='instant'?'#3f9660':x.id==='quick'?'#398cac':'#ad9238';return '<div style="padding:12px 0;border-bottom:1px solid var(--line)"><div style="display:flex;justify-content:space-between;gap:12px"><b>'+esc(x.name)+'</b><b>'+money(x.value)+'</b></div><div class="bar" style="margin-top:8px"><div class="fill" style="width:'+share.toFixed(1)+'%;background:'+color+'"></div></div><div class="hint">'+fmt(share)+'% от общей суммы</div></div>'}).join(''):'<div class="empty">Пока нет накоплений для распределения.</div>';
@@ -383,7 +384,7 @@ document.getElementById('addbtn').onclick=()=>{
  }
  if(operationMode==='withdraw'&&v>currentBalance+1e-9){toast('Сумма снятия больше остатка на счёте');return}
  applyChange();
- data.history.push({date:new Date().toISOString(),type:operationMode,layerId:id,layerName:l.name,account:accountName,currency,amount:v,comment:document.getElementById('addcomment').value.trim()});
+ data.history.push({date:new Date().toISOString(),type:operationMode,layerId:id,layerName:l.name,account:accountName,currency,amount:v,amountRub:v*statsCurrencyRate(currency),comment:document.getElementById('addcomment').value.trim()});
  if((data.statsMode||'fixed')==='fixed')recordFixedEvent((operationMode==='deposit'?1:-1)*v*statsCurrencyRate(currency),false);
  document.getElementById('addamount').value='';document.getElementById('addcomment').value='';save();show('home');toast(operationMode==='deposit'?'Баланс пополнен':'Снятие записано')
 };
