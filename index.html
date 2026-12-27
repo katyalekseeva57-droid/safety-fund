@@ -59,7 +59,7 @@ body{background:var(--bg);color:#263b33}
       </div></details>
     <details class="settings-group"><summary class="settings-group-head"><span><b>История</b><small>Пополнения и снятия</small></span><span class="settings-chevron">⌄</span></summary><div class="settings-group-body">
         <div class="settingsrow" data-go="history"><div><b>История операций</b><div class="hint">Все внесённые суммы по датам и счетам</div></div></div>
-        <div class="settingsrow" data-go="statistics"><div><b>Статистика накоплений</b><div class="hint">Динамика, операции и структура подушки</div></div></div>
+        <div class="settingsrow" data-go="statistics"><div><b>Статистика накоплений</b><div class="hint">Динамика, операции и структура подушки</div></div></div><div class="settingsrow" data-go="statsmode"><div><b>Оценка валют в статистике</b><div class="hint">С учётом курса или без его колебаний</div></div></div>
       </div></details>
     <details class="settings-group"><summary class="settings-group-head"><span><b>Безопасность и резервные копии</b><small>PIN-код, блокировка и сохранение данных</small></span><span class="settings-chevron">⌄</span></summary><div class="settings-group-body">
         <div class="settingsrow" data-go="pinsettings"><div><b>PIN-код</b><div class="hint">Защита от случайного доступа к приложению</div></div></div>
@@ -74,6 +74,7 @@ body{background:var(--bg);color:#263b33}
   <button class="back" data-go="settings">← Настройки</button><h2 class="section">История пополнений</h2>
   <div class="panel" id="historylist"></div>
 </section>
+<section id="statsmode" class="screen"><button class="back" data-go="settings">← Настройки</button><h2 class="section">Оценка валют в статистике</h2><div class="panel"><div class="choice"><input type="radio" name="statsmode" id="statsfixed" value="fixed"><label for="statsfixed"><b>Без колебаний курса</b><div class="hint">Валютные суммы фиксируются в рублях по курсу на момент пополнения или начала наблюдения.</div></label></div><div class="choice"><input type="radio" name="statsmode" id="statsmarket" value="market"><label for="statsmarket"><b>С учётом текущего курса</b><div class="hint">Рублёвая оценка валютных счетов меняется вместе с курсом.</div></label></div><button class="primary" id="savestatsmode">Сохранить режим</button><div class="hint">Переключение режима не меняет остатки на счетах и историю операций.</div></div></section>
 <section id="statistics" class="screen">
   <button class="back" data-go="settings">← Настройки</button><h2 class="section">Статистика накоплений</h2>
   <div id="statisticscontent"></div>
@@ -133,6 +134,27 @@ const fmt=n=>new Intl.NumberFormat('ru-RU',{maximumFractionDigits:2}).format(Num
 const money=n=>fmt(n)+' ₽';const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 let statsPeriod='30';
 function statsTotal(){return data.layers.reduce((sum,l)=>sum+balance(l),0)}
+function ensureFixedStats(){
+ if(!data.stats)data.stats={startedAt:new Date().toISOString(),snapshots:[]};
+ if(!Array.isArray(data.stats.fixedSnapshots)||!data.stats.fixedSnapshots.length){
+  const now=new Date(),layers={};data.layers.forEach(l=>layers[l.id]=balance(l));
+  data.stats.fixedSnapshots=[{date:now.toISOString(),day:now.toISOString().slice(0,10),total:statsTotal(),layers}];
+ }
+}
+function recordFixedEvent(deltaRub=0,correct=false){
+ ensureFixedStats();
+ const now=new Date(),layers={};data.layers.forEach(l=>layers[l.id]=balance(l));
+ const previous=data.stats.fixedSnapshots[data.stats.fixedSnapshots.length-1];
+ const point={date:now.toISOString(),day:now.toISOString().slice(0,10),total:Math.max(0,(+previous.total||0)+deltaRub),layers};
+ if(correct)data.stats.fixedSnapshots[data.stats.fixedSnapshots.length-1]=point;
+ else data.stats.fixedSnapshots.push(point);
+}
+function statsCurrencyRate(currency){
+ if(currency==='RUB')return 1;
+ if(currency==='EUR')return +data.eurRate||0;
+ if(currency==='USD')return +data.usdRate||0;
+ const strategic=data.layers.find(l=>l.id==='strategic');const account=strategic?.accounts?.find(a=>a.currency===currency);return data.strategicRateMode==='manual'?(+account?.rate||1):(+data.cbrRates?.[currency]||+account?.rate||1);
+}
 function recordStatsSnapshot(){
  if(!data.stats||!data.stats.startedAt)return;
  if(!Array.isArray(data.stats.snapshots))data.stats.snapshots=[];
@@ -150,7 +172,7 @@ function startStatsTracking(){
   localStorage.setItem('safetyFundData',JSON.stringify(data));
  }
 }
-function save(){recordStatsSnapshot();localStorage.setItem('safetyFundData',JSON.stringify(data));render()}
+function save(){localStorage.setItem('safetyFundData',JSON.stringify(data));render()}
 async function loadCbrRates(){
  const controller=new AbortController();
  const timeout=setTimeout(()=>controller.abort(),15000);
@@ -191,7 +213,8 @@ async function loadCbrRates(){
   data.cbrRates=rates;
   data.eurRate=rates.EUR;data.usdRate=rates.USD;
   data.cbrDate=date;data.cbrRatesLoaded=true;data.cbrSource=source;data.cbrError='';
-  recordStatsSnapshot();localStorage.setItem('safetyFundData',JSON.stringify(data));render();
+  if(data.statsMode==='market')recordStatsSnapshot();
+  localStorage.setItem('safetyFundData',JSON.stringify(data));render();
  }catch(error){
   clearTimeout(timeout);
   data.cbrError='Не удалось обновить курсы ЦБ РФ. Используются последние сохранённые значения.';
@@ -259,9 +282,12 @@ document.querySelectorAll('[data-strategic-rate]').forEach(input=>input.onchange
 ['inlineEur','inlineUsd'].forEach(id=>{let input=document.getElementById(id);if(input)input.onchange=()=>{data[id==='inlineEur'?'eurRate':'usdRate']=Math.max(0,+input.value||0);save()}});
 }
 function statisticsForm(){
- startStatsTracking();recordStatsSnapshot();
+ startStatsTracking();
  const box=document.getElementById('statisticscontent');
- const snapshots=data.stats.snapshots||[];
+ const mode=data.statsMode||'fixed';
+ if(mode==='fixed')ensureFixedStats();
+ if(mode==='market')recordStatsSnapshot();
+ const snapshots=mode==='fixed'?data.stats.fixedSnapshots:(data.stats.snapshots||[]);
  const days=statsPeriod==='all'?Infinity:Number(statsPeriod);
  const latest=snapshots[snapshots.length-1];
  const cutoff=days===Infinity?0:Date.now()-days*86400000;
@@ -282,7 +308,7 @@ function statisticsForm(){
   chart='<svg viewBox="0 0 320 145" width="100%" role="img" aria-label="График общей стоимости накоплений"><line x1="18" y1="126" x2="302" y2="126" stroke="#dfe5df" stroke-width="1"/><polyline points="'+coords+'" fill="none" stroke="#57966a" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>'+points.map((p,i)=>{const xy=coords.split(' ')[i].split(',');return '<circle cx="'+xy[0]+'" cy="'+xy[1]+'" r="'+(i===points.length-1?4:2.5)+'" fill="#57966a"/>'}).join('')+'</svg>';
  }
  const dateLabel=p=>p?new Date(p.date).toLocaleDateString('ru-RU',{day:'2-digit',month:'short',year:'numeric'}):'—';
- const periodButtons=[['7','7 дней'],['30','30 дней'],['90','90 дней'],['365','1 год'],['all','Всё время']].map(([v,label])=>'<button type="button" data-stat-period="'+v+'" class="secondary" style="width:auto;margin:0;padding:8px 11px;background:'+(statsPeriod===v?'#e2eee2':'#eef1ed')+';color:'+(statsPeriod===v?'#27643c':'#526057')+'">'+label+'</button>').join('');
+ const periodButtons=[['7','7 дн.'],['30','30 дн.'],['90','3 мес.'],['365','1 год'],['all','Всё']].map(([v,label])=>'<button type="button" data-stat-period="'+v+'" class="secondary" style="flex:1;min-width:0;width:auto;margin:0;padding:7px 2px;font-size:11px;white-space:nowrap;background:'+(statsPeriod===v?'#e2eee2':'#eef1ed')+';color:'+(statsPeriod===v?'#27643c':'#526057')+'">'+label+'</button>').join('');
  const deposits=data.history.filter(x=>x.type==='deposit').reduce((sum,x)=>sum+(+x.amount||0),0);
  const withdrawals=data.history.filter(x=>x.type==='withdraw').reduce((sum,x)=>sum+(+x.amount||0),0);
  const layers=data.layers.map(l=>({name:l.name,value:balance(l),id:l.id})).filter(x=>x.value>0);
@@ -292,7 +318,7 @@ function statisticsForm(){
   const color=x.id==='instant'?'#3f9660':x.id==='quick'?'#398cac':'#ad9238';
   return '<div style="padding:12px 0;border-bottom:1px solid var(--line)"><div style="display:flex;justify-content:space-between;gap:12px"><b>'+esc(x.name)+'</b><b>'+money(x.value)+'</b></div><div class="bar" style="margin-top:8px"><div class="fill" style="width:'+share.toFixed(1)+'%;background:'+color+'"></div></div><div class="hint">'+fmt(share)+'% от общей суммы</div></div>';
  }).join(''):'<div class="empty">Пока нет накоплений для распределения.</div>';
- box.innerHTML='<div class="panel"><div class="eyebrow">ДИНАМИКА НАКОПЛЕНИЙ</div><div style="display:flex;flex-wrap:wrap;gap:6px;margin:12px 0 8px">'+periodButtons+'</div>'+chart+'<div style="display:flex;justify-content:space-between;gap:12px;margin-top:4px"><span class="hint">'+dateLabel(first)+'</span><span class="hint">'+dateLabel(last)+'</span></div><div style="display:flex;justify-content:space-between;gap:12px;margin-top:12px"><div><div class="hint">Изменение за период</div><b style="font-size:20px;color:'+(change>=0?'#267348':'#a65b50')+'">'+(change>=0?'+':'−')+money(Math.abs(change))+'</b></div><div style="text-align:right"><div class="hint">В процентах</div><b style="font-size:20px">'+(changePct>=0?'+':'−')+fmt(Math.abs(changePct))+'%</b></div></div><div class="hint">При использовании приложения сохраняется не более одной точки в день. График показывает общую стоимость накоплений в рублях с учётом актуальной оценки валютных счетов; изменения курса тоже влияют на линию. Первая точка — текущий баланс на дату начала наблюдения, а не пополнение.</div></div><div class="panel"><div class="eyebrow">ТЕКУЩАЯ СТРУКТУРА НАКОПЛЕНИЙ</div><div style="font-size:28px;font-weight:800;margin:8px 0 4px">'+money(total)+'</div>'+amountRows+'</div><div class="panel"><div class="eyebrow">ОПЕРАЦИИ ЗА ВСЁ ВРЕМЯ</div><div style="display:flex;justify-content:space-between;gap:14px;padding:14px 0 8px"><div><div class="hint">Пополнения</div><b style="font-size:22px;color:#267348">+'+money(deposits)+'</b></div><div style="text-align:right"><div class="hint">Снятия</div><b style="font-size:22px;color:#a65b50">−'+money(withdrawals)+'</b></div></div><div class="hint">Суммы операций показаны в исходных валютах, поэтому при наличии разных валют они не являются рублёвым итогом.</div></div>';
+ box.innerHTML='<div class="panel"><div class="eyebrow">ДИНАМИКА НАКОПЛЕНИЙ</div><div style="display:flex;flex-wrap:nowrap;gap:4px;margin:12px 0 8px">'+periodButtons+'</div>'+chart+'<div style="display:flex;justify-content:space-between;gap:12px;margin-top:4px"><span class="hint">'+dateLabel(first)+'</span><span class="hint">'+dateLabel(last)+'</span></div><div style="display:flex;justify-content:space-between;gap:12px;margin-top:12px"><div><div class="hint">Изменение за период</div><b style="font-size:20px;color:'+(change>=0?'#267348':'#a65b50')+'">'+(change>=0?'+':'−')+money(Math.abs(change))+'</b></div><div style="text-align:right"><div class="hint">В процентах</div><b style="font-size:20px">'+(changePct>=0?'+':'−')+fmt(Math.abs(changePct))+'%</b></div></div><div class="hint">'+(mode==='fixed'?'График не реагирует на ежедневные изменения курса. Начальная оценка валютных счетов зафиксирована на дату включения режима; новые точки появляются при пополнении или снятии.':'График показывает рублёвую оценку валютных счетов по актуальному курсу; поэтому линия может меняться без операций.')+'</div></div><div class="panel"><div class="eyebrow">ТЕКУЩАЯ СТРУКТУРА НАКОПЛЕНИЙ</div><div style="font-size:28px;font-weight:800;margin:8px 0 4px">'+money(total)+'</div>'+amountRows+'</div><div class="panel"><div class="eyebrow">ОПЕРАЦИИ ЗА ВСЁ ВРЕМЯ</div><div style="display:flex;justify-content:space-between;gap:14px;padding:14px 0 8px"><div><div class="hint">Пополнения</div><b style="font-size:22px;color:#267348">+'+money(deposits)+'</b></div><div style="text-align:right"><div class="hint">Снятия</div><b style="font-size:22px;color:#a65b50">−'+money(withdrawals)+'</b></div></div><div class="hint">Суммы операций показаны в исходных валютах, поэтому при наличии разных валют они не являются рублёвым итогом.</div></div>';
  box.querySelectorAll('[data-stat-period]').forEach(button=>button.onclick=()=>{statsPeriod=button.dataset.statPeriod;statisticsForm()});
 }
 function historyForm(){
@@ -305,7 +331,7 @@ function historyForm(){
   return `<div style="padding:12px 0;border-bottom:1px solid var(--line)"><div style="display:flex;justify-content:space-between;gap:12px;align-items:flex-start"><div style="min-width:0"><b>${esc(item.account||item.layerName||'Счёт')}</b><div class="hint">${isWithdrawal?'Снятие':'Пополнение'} · ${esc(item.layerName||'')} · ${dateText}</div>${item.comment?`<div class="hint">${esc(item.comment)}</div>`:''}</div><b style="white-space:nowrap;color:${isWithdrawal?'#a65b50':'#267348'}">${isWithdrawal?'−':'+'}${fmt(item.amount)} ${esc(item.currency||'RUB')}</b></div></div>`;
  }).join('');
 }
-function show(id){if(id==='history')historyForm();if(id==='statistics')statisticsForm();document.querySelectorAll('.screen').forEach(s=>s.classList.toggle('active',s.id===id));document.querySelectorAll('.nav button').forEach(b=>b.classList.toggle('active',b.dataset.go===id));if(id==='goals')goalsForm();if(id==='accounts')accountsForm();if(id==='quickaccounts')quickAccountsForm();if(id==='ratesettings'){eurRate.value=data.eurRate||'';usdRate.value=data.usdRate||''}if(id==='strategicsettings')strategicAccountsForm();window.scrollTo(0,0)}
+function show(id){if(id==='history')historyForm();if(id==='statistics')statisticsForm();if(id==='statsmode'){const m=data.statsMode||'fixed';document.getElementById('statsfixed').checked=m==='fixed';document.getElementById('statsmarket').checked=m==='market';}document.querySelectorAll('.screen').forEach(s=>s.classList.toggle('active',s.id===id));document.querySelectorAll('.nav button').forEach(b=>b.classList.toggle('active',b.dataset.go===id));if(id==='goals')goalsForm();if(id==='accounts')accountsForm();if(id==='quickaccounts')quickAccountsForm();if(id==='ratesettings'){eurRate.value=data.eurRate||'';usdRate.value=data.usdRate||''}if(id==='strategicsettings')strategicAccountsForm();window.scrollTo(0,0)}
 function toast(s){let t=document.getElementById('toast');t.textContent=s;t.classList.add('show');setTimeout(()=>t.classList.remove('show'),1800)}
 let operationMode='deposit';
 function setOperationMode(mode){
@@ -319,6 +345,7 @@ function setOperationMode(mode){
   ?'Пополнение изменит учётный баланс в приложении. Деньги фактически никуда не переводятся.'
   :'Снятие уменьшит остаток выбранного счёта и будет записано в историю операций.';
 }
+document.getElementById('savestatsmode').onclick=()=>{const selected=document.querySelector('input[name=statsmode]:checked')?.value;if(!selected)return;ensureFixedStats();data.statsMode=selected;save();show('settings');toast('Режим статистики сохранён')};
 document.getElementById('depositmode').onclick=()=>setOperationMode('deposit');
 document.getElementById('withdrawmode').onclick=()=>setOperationMode('withdraw');
 document.getElementById('addbtn').onclick=()=>{
@@ -340,19 +367,20 @@ document.getElementById('addbtn').onclick=()=>{
  if(operationMode==='withdraw'&&v>currentBalance+1e-9){toast('Сумма снятия больше остатка на счёте');return}
  applyChange();
  data.history.push({date:new Date().toISOString(),type:operationMode,layerId:id,layerName:l.name,account:accountName,currency,amount:v,comment:document.getElementById('addcomment').value.trim()});
+ if((data.statsMode||'fixed')==='fixed')recordFixedEvent((operationMode==='deposit'?1:-1)*v*statsCurrencyRate(currency),false);
  document.getElementById('addamount').value='';document.getElementById('addcomment').value='';save();show('home');toast(operationMode==='deposit'?'Баланс пополнен':'Снятие записано')
 };
 function goalsForm(){goalsform.innerHTML=data.layers.map(l=>`<label class="fieldlabel">Название слоя</label><input class="input" id="name_${l.id}" value="${esc(l.name)}"><label class="fieldlabel">Цель, ₽</label><input class="input" type="number" min="0" id="goal_${l.id}" value="${l.goal}">`).join('')+`<button class="primary" id="savegoals">Сохранить</button>`;document.getElementById('savegoals').onclick=()=>{data.layers.forEach(l=>{l.name=document.getElementById('name_'+l.id).value.trim()||l.name;l.goal=Math.max(0,+document.getElementById('goal_'+l.id).value||0)});save();show('home');toast('Цели сохранены')}}
-function accountsForm(){let l=data.layers[0];accountsform.innerHTML=l.accounts.map((a,i)=>`<div class="account"><input class="input" aria-label="Название счёта" data-an="${i}" value="${esc(a.name)}"><input class="input" type="number" min="0" aria-label="Баланс" data-ab="${i}" value="${a.balance}" placeholder="Баланс"><button data-del="${i}">×</button></div>`).join('');accountsform.querySelectorAll('[data-an]').forEach(x=>x.onchange=()=>{l.accounts[+x.dataset.an].name=x.value;save()});accountsform.querySelectorAll('[data-ab]').forEach(x=>x.onchange=()=>{l.accounts[+x.dataset.ab].balance=Math.max(0,+x.value||0);save()});accountsform.querySelectorAll('[data-del]').forEach(x=>x.onclick=()=>{l.accounts.splice(+x.dataset.del,1);if(!l.accounts.length)l.accounts.push({name:'Накопительный счёт 1',balance:0});save();accountsForm()})}
+function accountsForm(){let l=data.layers[0];accountsform.innerHTML=l.accounts.map((a,i)=>`<div class="account"><input class="input" aria-label="Название счёта" data-an="${i}" value="${esc(a.name)}"><input class="input" type="number" min="0" aria-label="Баланс" data-ab="${i}" value="${a.balance}" placeholder="Баланс"><button data-del="${i}">×</button></div>`).join('');accountsform.querySelectorAll('[data-an]').forEach(x=>x.onchange=()=>{l.accounts[+x.dataset.an].name=x.value;save()});accountsform.querySelectorAll('[data-ab]').forEach(x=>x.onchange=()=>{const a=l.accounts[+x.dataset.ab],next=Math.max(0,+x.value||0),delta=next-(+a.balance||0);a.balance=next;recordFixedEvent(delta,true);save()});accountsform.querySelectorAll('[data-del]').forEach(x=>x.onclick=()=>{l.accounts.splice(+x.dataset.del,1);if(!l.accounts.length)l.accounts.push({name:'Накопительный счёт 1',balance:0});save();accountsForm()})}
 document.getElementById('addaccount').onclick=()=>{data.layers[0].accounts.push({name:'Новый счёт',balance:0});save();accountsForm()};
-function quickAccountsForm(){const l=data.layers.find(x=>x.id==='quick');const box=document.getElementById('quickaccountsform');box.innerHTML=(l.rubAccounts||[]).map((a,i)=>'<div class="account"><input class="input" aria-label="Название счёта" data-qan="'+i+'" value="'+esc(a.name)+'"><input class="input" type="number" min="0" step="0.01" aria-label="Баланс" data-qab="'+i+'" value="'+a.balance+'" placeholder="Баланс"><button type="button" data-qdel="'+i+'">×</button></div>').join('');box.querySelectorAll('[data-qan]').forEach(x=>x.onchange=()=>{l.rubAccounts[+x.dataset.qan].name=x.value.trim()||'Накопительный счёт';save()});box.querySelectorAll('[data-qab]').forEach(x=>x.onchange=()=>{l.rubAccounts[+x.dataset.qab].balance=Math.max(0,+x.value||0);save()});box.querySelectorAll('[data-qdel]').forEach(x=>x.onclick=()=>{const i=+x.dataset.qdel;if((+l.rubAccounts[i].balance||0)>0){toast('Сначала обнули остаток счёта');return}l.rubAccounts.splice(i,1);save();quickAccountsForm()})}
+function quickAccountsForm(){const l=data.layers.find(x=>x.id==='quick');const box=document.getElementById('quickaccountsform');box.innerHTML=(l.rubAccounts||[]).map((a,i)=>'<div class="account"><input class="input" aria-label="Название счёта" data-qan="'+i+'" value="'+esc(a.name)+'"><input class="input" type="number" min="0" step="0.01" aria-label="Баланс" data-qab="'+i+'" value="'+a.balance+'" placeholder="Баланс"><button type="button" data-qdel="'+i+'">×</button></div>').join('');box.querySelectorAll('[data-qan]').forEach(x=>x.onchange=()=>{l.rubAccounts[+x.dataset.qan].name=x.value.trim()||'Накопительный счёт';save()});box.querySelectorAll('[data-qab]').forEach(x=>x.onchange=()=>{const a=l.rubAccounts[+x.dataset.qab],next=Math.max(0,+x.value||0),delta=next-(+a.balance||0);a.balance=next;recordFixedEvent(delta,true);save()});box.querySelectorAll('[data-qdel]').forEach(x=>x.onclick=()=>{const i=+x.dataset.qdel;if((+l.rubAccounts[i].balance||0)>0){toast('Сначала обнули остаток счёта');return}l.rubAccounts.splice(i,1);save();quickAccountsForm()})}
 document.getElementById('addquickaccount').onclick=()=>{data.layers.find(x=>x.id==='quick').rubAccounts.push({name:'Новый счёт',balance:0});save();quickAccountsForm()};
 function strategicAccountsForm(){let l=data.layers.find(x=>x.id==='strategic');const opts='<option value="RUB">Российский рубль (RUB)</option><option value="KZT">Казахстанский тенге (KZT)</option><option value="TJS">Таджикский сомони (TJS)</option><option value="USD">Доллар США (USD)</option><option value="EUR">Евро (EUR)</option><option value="CNY">Китайский юань (CNY)</option><option value="GEL">Грузинский лари (GEL)</option><option value="BYN">Белорусский рубль (BYN)</option>';
  strategicaccountsform.innerHTML=l.accounts.map((a,i)=>`<div class="panel" style="padding:12px;margin:12px 0"><label class="fieldlabel">Название счёта</label><input class="input" data-sa-name="${i}" value="${esc(a.name)}"><label class="fieldlabel">Валюта</label><select class="input" data-sa-cur="${i}">${opts}</select><label class="fieldlabel">Текущий остаток</label><input class="input" type="number" min="0" step="0.01" data-sa-bal="${i}" value="${a.balance}"><button class="secondary" style="margin-top:8px" data-sa-del="${i}">Удалить счёт</button></div>`).join('');
  strategicaccountsform.querySelectorAll('[data-sa-cur]').forEach(x=>x.value=l.accounts[+x.dataset.saCur].currency);
  strategicaccountsform.querySelectorAll('[data-sa-name]').forEach(x=>x.onchange=()=>l.accounts[+x.dataset.saName].name=x.value);
  strategicaccountsform.querySelectorAll('[data-sa-cur]').forEach(x=>x.onchange=()=>{l.accounts[+x.dataset.saCur].currency=x.value;l.accounts[+x.dataset.saCur].rate=x.value==='RUB'?1:(+data.cbrRates?.[x.value]||0)});
- strategicaccountsform.querySelectorAll('[data-sa-bal]').forEach(x=>x.onchange=()=>l.accounts[+x.dataset.saBal].balance=Math.max(0,+x.value||0));
+ strategicaccountsform.querySelectorAll('[data-sa-bal]').forEach(x=>x.onchange=()=>{const a=l.accounts[+x.dataset.saBal],next=Math.max(0,+x.value||0),rate=a.currency==='RUB'?1:(data.strategicRateMode==='manual'?(+a.rate||0):(+data.cbrRates?.[a.currency]||+a.rate||0));const delta=(next-(+a.balance||0))*rate;a.balance=next;recordFixedEvent(delta,true)});
  strategicaccountsform.querySelectorAll('[data-sa-del]').forEach(x=>x.onclick=()=>{l.accounts.splice(+x.dataset.saDel,1);strategicAccountsForm()});
 }
 document.getElementById('addstrategicaccount').onclick=()=>{data.layers.find(x=>x.id==='strategic').accounts.push({name:'Новый счёт',currency:'RUB',balance:0,rate:1});strategicAccountsForm()};
@@ -416,6 +444,7 @@ document.addEventListener('visibilitychange',()=>{
  }else if(document.visibilityState==='visible'&&autoLockTimer){clearTimeout(autoLockTimer);autoLockTimer=null}
 });
 
+ensureFixedStats();
 render();
 if(localStorage.getItem(PIN_HASH_KEY))showPinGate('unlock');else showPinGate('setup');
 loadCbrRates();
