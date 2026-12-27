@@ -453,7 +453,7 @@ document.getElementById('savepin').onclick=async()=>{
  try{const salt=bytesToHex(crypto.getRandomValues(new Uint8Array(16)));localStorage.setItem(PIN_SALT_KEY,salt);localStorage.setItem(PIN_HASH_KEY,await hashPin(a,salt));document.getElementById('newpin').value='';document.getElementById('confirmpin').value='';show('settings');toast('PIN-код сохранён')}catch(e){toast('PIN доступен после размещения на HTTPS')}
 };
 document.getElementById('disablepin').onclick=()=>{localStorage.removeItem(PIN_HASH_KEY);localStorage.removeItem(PIN_SALT_KEY);show('settings');toast('PIN-код отключён')};
-document.getElementById('lockNow').onclick=()=>showPinGate('unlock');
+
 let autoLockTimer=null;
 document.addEventListener('visibilitychange',()=>{
  if(document.visibilityState==='hidden'&&localStorage.getItem(PIN_HASH_KEY)){
