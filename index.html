@@ -59,6 +59,7 @@ body{background:var(--bg);color:#263b33}
       </div></details>
     <details class="settings-group"><summary class="settings-group-head"><span><b>История</b><small>Пополнения и снятия</small></span><span class="settings-chevron">⌄</span></summary><div class="settings-group-body">
         <div class="settingsrow" data-go="history"><div><b>История операций</b><div class="hint">Все внесённые суммы по датам и счетам</div></div></div>
+        <div class="settingsrow" data-go="statistics"><div><b>Статистика накоплений</b><div class="hint">Динамика, операции и структура подушки</div></div></div>
       </div></details>
     <details class="settings-group"><summary class="settings-group-head"><span><b>Безопасность и резервные копии</b><small>PIN-код, блокировка и сохранение данных</small></span><span class="settings-chevron">⌄</span></summary><div class="settings-group-body">
         <div class="settingsrow" data-go="pinsettings"><div><b>PIN-код</b><div class="hint">Защита от случайного доступа к приложению</div></div></div>
@@ -72,6 +73,10 @@ body{background:var(--bg);color:#263b33}
 <section id="history" class="screen">
   <button class="back" data-go="settings">← Настройки</button><h2 class="section">История пополнений</h2>
   <div class="panel" id="historylist"></div>
+</section>
+<section id="statistics" class="screen">
+  <button class="back" data-go="settings">← Настройки</button><h2 class="section">Статистика накоплений</h2>
+  <div id="statisticscontent"></div>
 </section>
 <section id="goals" class="screen">
   <button class="back" data-go="settings">← Настройки</button><h2 class="section">Цели и слои</h2><div class="panel" id="goalsform"></div>
@@ -234,6 +239,19 @@ document.querySelectorAll('[data-strategic-mode]').forEach(b=>b.onclick=()=>{dat
 document.querySelectorAll('[data-strategic-rate]').forEach(input=>input.onchange=()=>{let a=data.layers.find(x=>x.id==='strategic').accounts[+input.dataset.strategicRate];a.rate=Math.max(0,+input.value||0);save()});
 ['inlineEur','inlineUsd'].forEach(id=>{let input=document.getElementById(id);if(input)input.onchange=()=>{data[id==='inlineEur'?'eurRate':'usdRate']=Math.max(0,+input.value||0);save()}});
 }
+function statisticsForm(){
+ const box=document.getElementById('statisticscontent');
+ const deposits=data.history.filter(x=>x.type==='deposit').reduce((sum,x)=>sum+(+x.amount||0),0);
+ const withdrawals=data.history.filter(x=>x.type==='withdraw').reduce((sum,x)=>sum+(+x.amount||0),0);
+ const layers=data.layers.map(l=>({name:l.name,value:balance(l),id:l.id})).filter(x=>x.value>0);
+ const total=layers.reduce((sum,x)=>sum+x.value,0);
+ const amountRows=layers.length?layers.map(x=>{
+  const share=total>0?x.value/total*100:0;
+  const color=x.id==='instant'?'#3f9660':x.id==='quick'?'#398cac':'#ad9238';
+  return '<div style="padding:12px 0;border-bottom:1px solid var(--line)"><div style="display:flex;justify-content:space-between;gap:12px"><b>'+esc(x.name)+'</b><b>'+money(x.value)+'</b></div><div class="bar" style="margin-top:8px"><div class="fill" style="width:'+share.toFixed(1)+'%;background:'+color+'"></div></div><div class="hint">'+fmt(share)+'% от общей суммы</div></div>';
+ }).join(''):'<div class="empty">Пока нет накоплений для распределения.</div>';
+ box.innerHTML='<div class="panel"><div class="eyebrow">ОПЕРАЦИИ ЗА ВСЁ ВРЕМЯ</div><div style="display:flex;justify-content:space-between;gap:14px;padding:14px 0 8px"><div><div class="hint">Пополнения</div><b style="font-size:22px;color:#267348">+'+money(deposits)+'</b></div><div style="text-align:right"><div class="hint">Снятия</div><b style="font-size:22px;color:#a65b50">−'+money(withdrawals)+'</b></div></div><div class="hint">Суммы операций показаны в исходных валютах, поэтому при наличии разных валют они не являются рублёвым итогом.</div></div><div class="panel"><div class="eyebrow">ТЕКУЩАЯ СТРУКТУРА НАКОПЛЕНИЙ</div><div style="font-size:28px;font-weight:800;margin:8px 0 4px">'+money(total)+'</div>'+amountRows+'</div><div class="panel"><div class="eyebrow">ДИНАМИКА НАКОПЛЕНИЙ</div><div class="empty">График и выбор периода добавим следующим этапом. Начальная точка будет зафиксирована отдельно, без записи фиктивного пополнения.</div></div>';
+}
 function historyForm(){
  const box=document.getElementById('historylist');
  if(!data.history.length){box.innerHTML='<div class="empty">Пока нет пополнений. Все новые операции будут появляться здесь.</div>';return}
@@ -244,7 +262,7 @@ function historyForm(){
   return `<div style="padding:12px 0;border-bottom:1px solid var(--line)"><div style="display:flex;justify-content:space-between;gap:12px;align-items:flex-start"><div style="min-width:0"><b>${esc(item.account||item.layerName||'Счёт')}</b><div class="hint">${isWithdrawal?'Снятие':'Пополнение'} · ${esc(item.layerName||'')} · ${dateText}</div>${item.comment?`<div class="hint">${esc(item.comment)}</div>`:''}</div><b style="white-space:nowrap;color:${isWithdrawal?'#a65b50':'#267348'}">${isWithdrawal?'−':'+'}${fmt(item.amount)} ${esc(item.currency||'RUB')}</b></div></div>`;
  }).join('');
 }
-function show(id){if(id==='history')historyForm();document.querySelectorAll('.screen').forEach(s=>s.classList.toggle('active',s.id===id));document.querySelectorAll('.nav button').forEach(b=>b.classList.toggle('active',b.dataset.go===id));if(id==='goals')goalsForm();if(id==='accounts')accountsForm();if(id==='quickaccounts')quickAccountsForm();if(id==='ratesettings'){eurRate.value=data.eurRate||'';usdRate.value=data.usdRate||''}if(id==='strategicsettings')strategicAccountsForm();window.scrollTo(0,0)}
+function show(id){if(id==='history')historyForm();if(id==='statistics')statisticsForm();document.querySelectorAll('.screen').forEach(s=>s.classList.toggle('active',s.id===id));document.querySelectorAll('.nav button').forEach(b=>b.classList.toggle('active',b.dataset.go===id));if(id==='goals')goalsForm();if(id==='accounts')accountsForm();if(id==='quickaccounts')quickAccountsForm();if(id==='ratesettings'){eurRate.value=data.eurRate||'';usdRate.value=data.usdRate||''}if(id==='strategicsettings')strategicAccountsForm();window.scrollTo(0,0)}
 function toast(s){let t=document.getElementById('toast');t.textContent=s;t.classList.add('show');setTimeout(()=>t.classList.remove('show'),1800)}
 let operationMode='deposit';
 function setOperationMode(mode){
