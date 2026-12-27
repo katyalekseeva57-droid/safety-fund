@@ -136,12 +136,22 @@ let statsPeriod='30';
 function statsTotal(){return data.layers.reduce((sum,l)=>sum+balance(l),0)}
 function ensureFixedStats(){
  if(!data.stats)data.stats={startedAt:new Date().toISOString(),snapshots:[]};
+ if(!data.statsBaselineSet)return;
  if(!Array.isArray(data.stats.fixedSnapshots)||!data.stats.fixedSnapshots.length){
   const now=new Date(),layers={};data.layers.forEach(l=>layers[l.id]=balance(l));
   data.stats.fixedSnapshots=[{date:now.toISOString(),day:now.toISOString().slice(0,10),total:statsTotal(),layers}];
  }
 }
+function setStatsBaseline(){
+ const now=new Date(),layers={};data.layers.forEach(l=>layers[l.id]=balance(l));
+ if(!data.stats)data.stats={startedAt:now.toISOString(),snapshots:[]};
+ data.statsBaselineSet=true;
+ data.stats.fixedSnapshots=[{date:now.toISOString(),day:now.toISOString().slice(0,10),total:statsTotal(),layers}];
+ save();
+ toast('Начальная точка установлена');
+}
 function recordFixedEvent(deltaRub=0,correct=false){
+ if(!data.statsBaselineSet)return;
  ensureFixedStats();
  const now=new Date(),layers={};data.layers.forEach(l=>layers[l.id]=balance(l));
  const previous=data.stats.fixedSnapshots[data.stats.fixedSnapshots.length-1];
@@ -285,41 +295,48 @@ function statisticsForm(){
  startStatsTracking();
  const box=document.getElementById('statisticscontent');
  const mode=data.statsMode||'fixed';
- if(mode==='fixed')ensureFixedStats();
  if(mode==='market')recordStatsSnapshot();
- const snapshots=mode==='fixed'?data.stats.fixedSnapshots:(data.stats.snapshots||[]);
+ const snapshots=mode==='fixed'?(data.stats?.fixedSnapshots||[]):(data.stats.snapshots||[]);
+ const baselineReady=mode==='market'||!!data.statsBaselineSet;
  const days=statsPeriod==='all'?Infinity:Number(statsPeriod);
  const latest=snapshots[snapshots.length-1];
  const cutoff=days===Infinity?0:Date.now()-days*86400000;
- let points=snapshots.filter(p=>new Date(p.date).getTime()>=cutoff);
- if(!points.length&&latest)points=[latest];
+ let points=baselineReady?snapshots.filter(p=>new Date(p.date).getTime()>=cutoff):[];
+ if(!points.length&&latest&&baselineReady)points=[latest];
  const first=points[0],last=points[points.length-1];
  const change=first&&last?last.total-first.total:0;
  const changePct=first&&first.total?change/first.total*100:0;
+ const current=statsTotal();
  let chart='';
  if(points.length){
   const vals=points.map(p=>Number(p.total)||0),min=Math.min(...vals),max=Math.max(...vals),range=max-min||Math.max(1,max*.05);
-  const t0=new Date(points[0].date).getTime(),t1=new Date(points[points.length-1].date).getTime();
   const coords=points.map((p,i)=>{
-   const x=points.length===1?160:18+(new Date(p.date).getTime()-t0)/(t1-t0||1)*284;
-   const y=126-((p.total-min)/range)*104;
-   return x.toFixed(1)+','+y.toFixed(1);
-  }).join(' ');
-  chart='<svg viewBox="0 0 320 145" width="100%" role="img" aria-label="График общей стоимости накоплений"><line x1="18" y1="126" x2="302" y2="126" stroke="#dfe5df" stroke-width="1"/><polyline points="'+coords+'" fill="none" stroke="#57966a" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>'+points.map((p,i)=>{const xy=coords.split(' ')[i].split(',');return '<circle cx="'+xy[0]+'" cy="'+xy[1]+'" r="'+(i===points.length-1?4:2.5)+'" fill="#57966a"/>'}).join('')+'</svg>';
+   const x=points.length===1?18:18+(new Date(p.date).getTime()-new Date(points[0].date).getTime())/(new Date(points[points.length-1].date).getTime()-new Date(points[0].date).getTime()||1)*284;
+   const y=112-((p.total-min)/range)*88;
+   return [Number(x.toFixed(1)),Number(y.toFixed(1))];
+  });
+  let line='M '+coords[0][0]+' '+coords[0][1];
+  if(coords.length===1)line+=' L '+(coords[0][0]+0.1)+' '+coords[0][1];
+  for(let i=0;i<coords.length-1;i++){
+   const midX=(coords[i][0]+coords[i+1][0])/2,midY=(coords[i][1]+coords[i+1][1])/2;
+   line+=' Q '+coords[i][0]+' '+coords[i][1]+' '+midX.toFixed(1)+' '+midY.toFixed(1);
+  }
+  if(coords.length>1)line+=' T '+coords[coords.length-1][0]+' '+coords[coords.length-1][1];
+  const fill=line+' L '+coords[coords.length-1][0]+' 126 L '+coords[0][0]+' 126 Z';
+  chart='<svg viewBox="0 0 320 145" width="100%" role="img" aria-label="График динамики общей суммы" style="display:block;margin-top:8px"><defs><linearGradient id="chartFill" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#57966a" stop-opacity=".20"/><stop offset="1" stop-color="#57966a" stop-opacity=".04"/></linearGradient></defs><path d="M18 28H302 M18 64H302 M18 100H302" stroke="#d9e1da" stroke-dasharray="3 4" fill="none"/><path d="'+fill+'" fill="url(#chartFill)"/><path d="'+line+'" fill="none" stroke="#57966a" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/><circle cx="'+coords[coords.length-1][0]+'" cy="'+coords[coords.length-1][1]+'" r="4" fill="#57966a"/></svg>';
  }
- const dateLabel=p=>p?new Date(p.date).toLocaleDateString('ru-RU',{day:'2-digit',month:'short',year:'numeric'}):'—';
- const periodButtons=[['7','7 дн.'],['30','30 дн.'],['90','3 мес.'],['365','1 год'],['all','Всё']].map(([v,label])=>'<button type="button" data-stat-period="'+v+'" class="secondary" style="flex:1;min-width:0;width:auto;margin:0;padding:7px 2px;font-size:11px;white-space:nowrap;background:'+(statsPeriod===v?'#e2eee2':'#eef1ed')+';color:'+(statsPeriod===v?'#27643c':'#526057')+'">'+label+'</button>').join('');
+ const dateLabel=p=>p?new Date(p.date).toLocaleDateString('ru-RU',{day:'2-digit',month:'short'}):'—';
+ const periodButtons=[['30','Месяц'],['90','3 месяца'],['180','6 месяцев'],['365','Год'],['all','Всё время']].map(([v,label])=>'<button type="button" data-stat-period="'+v+'" style="border:0;border-radius:22px;padding:7px 10px;font-size:12px;font-weight:650;white-space:nowrap;background:'+(statsPeriod===v?'#d9f1e2':'#eceeec')+';color:'+(statsPeriod===v?'#168047':'#303733')+'">'+label+'</button>').join('');
  const deposits=data.history.filter(x=>x.type==='deposit').reduce((sum,x)=>sum+(+x.amount||0),0);
  const withdrawals=data.history.filter(x=>x.type==='withdraw').reduce((sum,x)=>sum+(+x.amount||0),0);
  const layers=data.layers.map(l=>({name:l.name,value:balance(l),id:l.id})).filter(x=>x.value>0);
  const total=layers.reduce((sum,x)=>sum+x.value,0);
- const amountRows=layers.length?layers.map(x=>{
-  const share=total>0?x.value/total*100:0;
-  const color=x.id==='instant'?'#3f9660':x.id==='quick'?'#398cac':'#ad9238';
-  return '<div style="padding:12px 0;border-bottom:1px solid var(--line)"><div style="display:flex;justify-content:space-between;gap:12px"><b>'+esc(x.name)+'</b><b>'+money(x.value)+'</b></div><div class="bar" style="margin-top:8px"><div class="fill" style="width:'+share.toFixed(1)+'%;background:'+color+'"></div></div><div class="hint">'+fmt(share)+'% от общей суммы</div></div>';
- }).join(''):'<div class="empty">Пока нет накоплений для распределения.</div>';
- box.innerHTML='<div class="panel"><div class="eyebrow">ДИНАМИКА НАКОПЛЕНИЙ</div><div style="display:flex;flex-wrap:nowrap;gap:4px;margin:12px 0 8px">'+periodButtons+'</div>'+chart+'<div style="display:flex;justify-content:space-between;gap:12px;margin-top:4px"><span class="hint">'+dateLabel(first)+'</span><span class="hint">'+dateLabel(last)+'</span></div><div style="display:flex;justify-content:space-between;gap:12px;margin-top:12px"><div><div class="hint">Изменение за период</div><b style="font-size:20px;color:'+(change>=0?'#267348':'#a65b50')+'">'+(change>=0?'+':'−')+money(Math.abs(change))+'</b></div><div style="text-align:right"><div class="hint">В процентах</div><b style="font-size:20px">'+(changePct>=0?'+':'−')+fmt(Math.abs(changePct))+'%</b></div></div><div class="hint">'+(mode==='fixed'?'График не реагирует на ежедневные изменения курса. Начальная оценка валютных счетов зафиксирована на дату включения режима; новые точки появляются при пополнении или снятии.':'График показывает рублёвую оценку валютных счетов по актуальному курсу; поэтому линия может меняться без операций.')+'</div></div><div class="panel"><div class="eyebrow">ТЕКУЩАЯ СТРУКТУРА НАКОПЛЕНИЙ</div><div style="font-size:28px;font-weight:800;margin:8px 0 4px">'+money(total)+'</div>'+amountRows+'</div><div class="panel"><div class="eyebrow">ОПЕРАЦИИ ЗА ВСЁ ВРЕМЯ</div><div style="display:flex;justify-content:space-between;gap:14px;padding:14px 0 8px"><div><div class="hint">Пополнения</div><b style="font-size:22px;color:#267348">+'+money(deposits)+'</b></div><div style="text-align:right"><div class="hint">Снятия</div><b style="font-size:22px;color:#a65b50">−'+money(withdrawals)+'</b></div></div><div class="hint">Суммы операций показаны в исходных валютах, поэтому при наличии разных валют они не являются рублёвым итогом.</div></div>';
+ const amountRows=layers.length?layers.map(x=>{const share=total>0?x.value/total*100:0;const color=x.id==='instant'?'#3f9660':x.id==='quick'?'#398cac':'#ad9238';return '<div style="padding:12px 0;border-bottom:1px solid var(--line)"><div style="display:flex;justify-content:space-between;gap:12px"><b>'+esc(x.name)+'</b><b>'+money(x.value)+'</b></div><div class="bar" style="margin-top:8px"><div class="fill" style="width:'+share.toFixed(1)+'%;background:'+color+'"></div></div><div class="hint">'+fmt(share)+'% от общей суммы</div></div>'}).join(''):'<div class="empty">Пока нет накоплений для распределения.</div>';
+ const startControl=mode==='fixed'?'<button type="button" class="secondary" id="setstatsbaseline" style="margin-top:14px">Установить начальную точку</button><div class="hint">После внесения всех настоящих остатков нажми эту кнопку. Пробные данные и прежние точки графика не попадут в новый отсчёт.</div>':'';
+ box.innerHTML='<div class="panel" style="padding:20px;border-radius:25px"><div style="font-size:21px;font-weight:800;color:#17231c">Динамика общей суммы</div><div class="hint" style="font-size:13px;margin-top:5px">История изменения твоих накоплений</div><div style="display:flex;justify-content:space-between;gap:10px;margin-top:20px;align-items:flex-end"><div><div style="font-size:29px;font-weight:800;color:#08733e;line-height:1.15">'+money(current)+'</div><div style="color:#68716b;margin-top:7px;font-size:13px">Текущая сумма</div></div><div style="text-align:right"><div style="font-size:25px;font-weight:800;color:'+(change>=0?'#08733e':'#a65b50')+'">'+(change>=0?'+':'−')+fmt(Math.abs(changePct))+'%</div><div style="color:#68716b;margin-top:7px;font-size:13px">За выбранный период</div></div></div>'+(baselineReady?chart:'<div style="height:150px;display:grid;place-items:center;color:#7b8580;font-size:13px;text-align:center;padding:20px">График начнётся после установки начальной точки</div>')+'<div style="display:flex;justify-content:space-between;font-size:12px;color:#303733;margin-top:0"><span>'+(baselineReady?dateLabel(first):'Начало')+'</span><span>'+(baselineReady?dateLabel(last):'Сейчас')+'</span></div><div style="display:flex;gap:6px;overflow-x:auto;margin-top:16px;padding-bottom:2px">'+periodButtons+'</div>'+startControl+(mode==='market'?'<div class="hint">Рублёвая оценка валютных счетов меняется вместе с курсом.</div>':'')+'</div><div class="panel"><div class="eyebrow">ТЕКУЩАЯ СТРУКТУРА НАКОПЛЕНИЙ</div><div style="font-size:28px;font-weight:800;margin:8px 0 4px">'+money(total)+'</div>'+amountRows+'</div><div class="panel"><div class="eyebrow">ОПЕРАЦИИ ЗА ВСЁ ВРЕМЯ</div><div style="display:flex;justify-content:space-between;gap:14px;padding:14px 0 8px"><div><div class="hint">Пополнения</div><b style="font-size:22px;color:#267348">+'+money(deposits)+'</b></div><div style="text-align:right"><div class="hint">Снятия</div><b style="font-size:22px;color:#a65b50">−'+money(withdrawals)+'</b></div></div><div class="hint">Суммы операций показаны в исходных валютах, поэтому при наличии разных валют они не являются рублёвым итогом.</div></div>';
  box.querySelectorAll('[data-stat-period]').forEach(button=>button.onclick=()=>{statsPeriod=button.dataset.statPeriod;statisticsForm()});
+ const baselineButton=document.getElementById('setstatsbaseline');
+ if(baselineButton)baselineButton.onclick=()=>{if(confirm('Установить текущие остатки как начальную точку? Прежняя история графика будет заменена. Счета и журнал операций останутся без изменений.')){setStatsBaseline();statisticsForm()}};
 }
 function historyForm(){
  const box=document.getElementById('historylist');
@@ -345,7 +362,7 @@ function setOperationMode(mode){
   ?'Пополнение изменит учётный баланс в приложении. Деньги фактически никуда не переводятся.'
   :'Снятие уменьшит остаток выбранного счёта и будет записано в историю операций.';
 }
-document.getElementById('savestatsmode').onclick=()=>{const selected=document.querySelector('input[name=statsmode]:checked')?.value;if(!selected)return;ensureFixedStats();data.statsMode=selected;save();show('settings');toast('Режим статистики сохранён')};
+document.getElementById('savestatsmode').onclick=()=>{const selected=document.querySelector('input[name=statsmode]:checked')?.value;if(!selected)return;data.statsMode=selected;save();show('settings');toast('Режим статистики сохранён')};
 document.getElementById('depositmode').onclick=()=>setOperationMode('deposit');
 document.getElementById('withdrawmode').onclick=()=>setOperationMode('withdraw');
 document.getElementById('addbtn').onclick=()=>{
