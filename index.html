@@ -32,6 +32,13 @@ body{background:var(--bg);color:#263b33}
 .settingsrow>div>b{font-size:14px;font-weight:600;color:#40574a}
 
 .layer-guide{line-height:1.5}.guide-intro{font-size:14px;color:#526258;margin:0 0 16px}.guide-layer{padding:14px 0;border-top:1px solid var(--line)}.guide-layer:first-of-type{border-top:0}.guide-head{display:flex;align-items:center;gap:12px;margin-bottom:9px}.guide-number{width:38px;height:38px;display:grid;place-items:center;border-radius:13px;font-size:20px;font-weight:800;flex-shrink:0}.guide-layer.instant .guide-number{background:var(--softgreen);color:#267b49}.guide-layer.quick .guide-number{background:var(--softblue);color:#287e9d}.guide-layer.strategic .guide-number{background:var(--softsand);color:#88722b}.guide-head b{display:block;font-size:17px;color:var(--ink)}.guide-head small{display:block;font-size:12px;color:var(--muted);margin-top:1px}.guide-layer p{font-size:13px;margin:6px 0 0;color:#46564c}.layer-guide h3{font-size:17px;color:var(--ink);margin:0 0 12px}.risk-table-wrap{overflow-x:auto}.risk-table{width:100%;border-collapse:collapse;font-size:12px;line-height:1.4}.risk-table th{text-align:left;color:#53675a;font-size:12px;padding:8px 7px;border-bottom:1px solid var(--line)}.risk-table td{vertical-align:top;padding:9px 7px;border-bottom:1px solid var(--line)}.risk-table td:first-child{width:39%;font-weight:650;color:#354b3d}.risk-table td:last-child{color:#536258}.risk-table tr:last-child td{border-bottom:0}
+.stats-baseline-trigger{display:inline-block;width:auto;padding:9px 13px;margin-top:14px;font-size:13px;border-radius:11px}
+.confirmveil{position:fixed;inset:0;z-index:900;background:#172b23a6;display:none;align-items:center;justify-content:center;padding:24px}
+.confirmveil.show{display:flex}
+.confirmbox{width:100%;max-width:360px;background:var(--card);border:1px solid var(--line);border-radius:22px;padding:22px;box-shadow:0 12px 38px #172b2330}
+.confirmbox p{font-size:16px;line-height:1.45;color:var(--ink);font-weight:650;text-align:center;margin:2px 0 20px}
+.confirmactions{display:flex;gap:10px}
+.confirmactions button{width:50%;margin:0;padding:11px 12px;font-size:14px;border-radius:11px}
 
 </style>
 </head>
@@ -158,6 +165,12 @@ body{background:var(--bg);color:#263b33}
 </div>
 <nav class="bottom"><div class="nav"><button class="active" data-go="home">Главная</button><button data-go="add">Пополнить</button><button data-go="settings">Настройки</button></div></nav>
 <div class="toast" id="toast"></div>
+<div class="confirmveil" id="baselineconfirm" aria-modal="true" role="dialog" aria-labelledby="baselineconfirmtext">
+ <div class="confirmbox">
+  <p id="baselineconfirmtext">Точно ли Вы хотите обновить Вашу начальную точку?</p>
+  <div class="confirmactions"><button type="button" class="secondary" id="baselinecancel">Отмена</button><button type="button" class="primary" id="baselineok">ОК</button></div>
+ </div>
+</div>
 
 <div class="pinveil" id="pinveil" aria-modal="true" role="dialog">
  <div class="pinbox"><div class="shield"><svg viewBox="0 0 48 48" width="31" height="31" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"><path d="M24 4 40 10v12c0 10-6.8 17.5-16 22C14.8 39.5 8 32 8 22V10L24 4Z"/><path d="m16 23 5.2 5.2L32 17"/></svg></div>
@@ -385,12 +398,14 @@ function statisticsForm(){
  const layers=data.layers.map(l=>({name:l.name,value:balance(l),id:l.id})).filter(x=>x.value>0);
  const total=layers.reduce((sum,x)=>sum+x.value,0);
  const amountRows=layers.length?layers.map(x=>{const share=total>0?x.value/total*100:0;const color=x.id==='instant'?'#3f9660':x.id==='quick'?'#398cac':'#ad9238';return '<div style="padding:12px 0;border-bottom:1px solid var(--line)"><div style="display:flex;justify-content:space-between;gap:12px"><b>'+esc(x.name)+'</b><b>'+money(x.value)+'</b></div><div class="bar" style="margin-top:8px"><div class="fill" style="width:'+share.toFixed(1)+'%;background:'+color+'"></div></div><div class="hint">'+fmt(share)+'% от общей суммы</div></div>'}).join(''):'<div class="empty">Пока нет накоплений для распределения.</div>';
- const startControl=mode==='fixed'?'<button type="button" class="secondary" id="setstatsbaseline" style="margin-top:14px">Установить начальную точку</button><div class="hint">После внесения всех настоящих остатков нажми эту кнопку. Пробные данные и прежние точки графика не попадут в новый отсчёт.</div>':'';
+ const startControl=mode==='fixed'?'<button type="button" class="secondary stats-baseline-trigger" id="setstatsbaseline">Установить начальную точку</button><div class="hint">После внесения всех настоящих остатков нажми эту кнопку. Пробные данные и прежние точки графика не попадут в новый отсчёт.</div>':'';
  box.innerHTML='<div class="panel" style="padding:20px;border-radius:25px"><div style="font-size:21px;font-weight:800;color:#17231c">Динамика общей суммы</div><div class="hint" style="font-size:13px;margin-top:5px">История изменения твоих накоплений</div><div style="display:flex;justify-content:space-between;gap:10px;margin-top:20px;align-items:flex-end"><div><div style="font-size:27px;font-weight:800;color:#08733e;line-height:1.15;white-space:nowrap">'+Math.round(current).toLocaleString('ru-RU')+' ₽</div><div style="color:#68716b;margin-top:7px;font-size:13px">Текущая сумма</div></div><div style="text-align:right"><div style="font-size:25px;font-weight:800;color:'+(change>=0?'#08733e':'#a65b50')+'">'+(change>=0?'+':'−')+fmt(Math.abs(changePct))+'%</div><div style="color:#68716b;margin-top:7px;font-size:13px">За выбранный период</div></div></div>'+(baselineReady?chart:'<div style="height:150px;display:grid;place-items:center;color:#7b8580;font-size:13px;text-align:center;padding:20px">График начнётся после установки начальной точки</div>')+'<div style="display:flex;justify-content:space-between;font-size:12px;color:#303733;margin-top:0"><span>'+(baselineReady?dateLabel(first):'Начало')+'</span><span>'+(baselineReady?dateLabel(last):'Сейчас')+'</span></div><div style="display:flex;gap:5px;overflow:hidden;margin-top:16px;padding-bottom:2px">'+periodButtons+'</div>'+startControl+(mode==='market'?'<div class="hint">Рублёвая оценка валютных счетов меняется вместе с курсом.</div>':'')+'</div><div class="panel"><div class="eyebrow">ТЕКУЩАЯ СТРУКТУРА НАКОПЛЕНИЙ</div><div style="font-size:28px;font-weight:800;margin:8px 0 4px">'+money(total)+'</div>'+amountRows+'</div><div class="panel"><div class="eyebrow">ОПЕРАЦИИ ЗА ВСЁ ВРЕМЯ</div><div style="display:flex;justify-content:space-between;gap:14px;padding:14px 0 8px"><div><div class="hint">Пополнения</div><b style="font-size:22px;color:#267348">+'+money(deposits)+'</b></div><div style="text-align:right"><div class="hint">Снятия</div><b style="font-size:22px;color:#a65b50">−'+money(withdrawals)+'</b></div></div><div class="hint">Суммы операций показаны в исходных валютах, поэтому при наличии разных валют они не являются рублёвым итогом.</div></div>';
  box.querySelectorAll('[data-stat-period]').forEach(button=>button.onclick=()=>{statsPeriod=button.dataset.statPeriod;statisticsForm()});
  const baselineButton=document.getElementById('setstatsbaseline');
- if(baselineButton)baselineButton.onclick=()=>{if(confirm('Установить текущие остатки как начальную точку? Прежняя история графика будет заменена. Счета и журнал операций останутся без изменений.')){setStatsBaseline();statisticsForm()}};
+ if(baselineButton)baselineButton.onclick=()=>document.getElementById('baselineconfirm').classList.add('show');
 }
+document.getElementById('baselinecancel').onclick=()=>document.getElementById('baselineconfirm').classList.remove('show');
+document.getElementById('baselineok').onclick=()=>{document.getElementById('baselineconfirm').classList.remove('show');setStatsBaseline();statisticsForm()};
 function historyForm(){
  const box=document.getElementById('historylist');
  if(!data.history.length){box.innerHTML='<div class="empty">Пока нет пополнений. Все новые операции будут появляться здесь.</div>';return}
